@@ -194,9 +194,8 @@ function render() {
   } else if (task && path.endsWith('/diff')) {
     renderDiff(task);
   } else if (task) {
-    $('main').className = 'mimo-bench';
-    $('main').innerHTML = '<section id="stage" class="stage mimo-stage"></section><section id="sheet" class="mimo-sheet" aria-label="记分表"></section>';
-    renderStage(task);
+    $('main').className = 'review-page';
+    $('main').innerHTML = '<section id="sheet" aria-label="记分表"></section>';
     renderSheet(task);
     if (path.endsWith('/rubrics')) requestAnimationFrame(() => $('criteria-heading')?.scrollIntoView({block:'start'}));
   } else {
@@ -277,33 +276,65 @@ function mainImage(task) {
   return task.imgs.find(image => image.name === 'preview') || task.imgs[0];
 }
 
-function renderPrompt(task) {
-  return codeReferences(esc(model.rubricLanguage === 'en' ? task.brief_en : task.ref).replace(/!?\[([^\]\n]+)\]\(inputs\/(references|attachments)\/([\w./-]+)\)|\*\*([^*\n]+)\*\*/g,
-    (_, label, kind, filename, strong) => {
-      if (strong) return `<strong>${strong}</strong>`;
-      if (kind === 'attachments') return label;
-      const reference = task.prompt_references?.[filename];
-      if (filename.endsWith('.mp4')) {
-        const video = reference || task.evidence.reference;
-        return video ? `<a href="${esc(ExpertPages.viewer(video))}" target="_blank" rel="noopener" title="${filename}">${label}</a>` : label;
-      }
-      return reference || mainImage(task) ? `<button type="button" class="linkish" data-action="reference" data-reference="${filename}" title="${filename}">${label}</button>` : label;
-    }),task);
+function briefLink(task, type, file, label) {
+  const text = esc(label);
+  if (type === 'attachments') {
+    const i = task.att.findIndex(a => a.name === file);
+    return i < 0 ? text : '<button class="linkish" type="button" data-attachment="'+i+'">'+text+'</button>';
+  }
+  const url = task.prompt_references?.[file];
+  if (!url) return text;
+  return '<a href="'+esc(mediaLink(url))+'" target="_blank" rel="noopener">'+text+'</a>';
 }
-
-function codeReferences(html, task) {
-  return html.replace(/`(?:inputs\/)?references\/([\w./-]+)`/g,(all,file) => {
-    const url=task.prompt_references?.[file];
-    return url ? `<a href="${esc(ExpertPages.viewer(url))}" target="_blank" rel="noopener">${esc(file)}</a>` : all;
-  });
+function inlineBrief(task, line) {
+  const inline=/!?\[([^\]\n]+)\]\((?:(?:inputs|\.\.)\/)?(attachments|references)\/([^()\s]+)\)|`([^`]+)`|\*\*([^*]+)\*\*/g;
+  let output='', start=0;
+  for (const m of line.matchAll(inline)) {
+    output+=esc(line.slice(start,m.index)); start=m.index+m[0].length;
+    if (m[1]) output+=briefLink(task,m[2],m[3],m[1]);
+    else if (m[4]) {
+      const file=m[4].match(/^(?:(?:inputs|\.\.)\/)?(attachments|references)\/(.+)$/);
+      output+=file ? briefLink(task,file[1],file[2],file[2]) : '<code>'+esc(m[4])+'</code>';
+    } else output+='<strong>'+esc(m[5])+'</strong>';
+  }
+  return output+esc(line.slice(start));
 }
-function attachmentText(task, a) {
-  const copy = model.rubricLanguage === 'zh' ? a.zh || a.text : a.text;
-  return codeReferences(esc(copy).replace(/\[([^\]\n]+)\]\((?:\.\.|inputs)\/references\/([\w.\/-]+)\)/g, (all,label,file) => {
-    const url = task.prompt_references?.[file];
-    return url ? `<a href="${esc(ExpertPages.viewer(url))}" target="_blank" rel="noopener">${label}</a>` : label;
-  }),task);
+function briefMarkdown(task,text) {
+  const blocks=[], lines=(text || '').trim().split(/\r?\n/);
+  for (let i=0;i<lines.length;) {
+    const line=lines[i++].trim();
+    if (!line) continue;
+    if (line.startsWith('|') && lines[i]?.trim().match(/^\|?\s*:?-{2}/)) {
+      const cells=s=>s.trim().replace(/^\||\|$/g,'').split('|').map(x=>inlineBrief(task,x.trim()));
+      const head=cells(line); i++;
+      let rows='';
+      while (i<lines.length && lines[i].trim().startsWith('|')) rows+='<tr>'+cells(lines[i++]).map(x=>'<td>'+x+'</td>').join('')+'</tr>';
+      blocks.push('<div class="brief-table"><table><thead><tr>'+head.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div>');
+    } else if (/^#{1,6}\s/.test(line)) blocks.push('<h4>'+inlineBrief(task,line.replace(/^#+\s+/,''))+'</h4>');
+    else if (/^[-*]\s|^\d+[.)]\s/.test(line)) {
+      const pat=/^[-*]\s/.test(line)?/^[-*]\s+/:/^\d+[.)]\s+/;
+      const tag=pat.test('- ')?'ul':'ol', items=[line];
+      while(i<lines.length && pat.test(lines[i].trim()))items.push(lines[i++].trim());
+      blocks.push('<'+tag+'>'+items.map(x=>'<li>'+inlineBrief(task,x.replace(pat,''))+'</li>').join('')+'</'+tag+'>');
+    } else blocks.push('<p>'+inlineBrief(task,line)+'</p>');
+  }
+  return blocks.join('');
 }
+function renderBrief(task) {
+  const brief=lang(task.ref,task.brief_en) || '';
+  const names={};
+  for (const m of brief.matchAll(/\[([^\]]+)\]\((?:inputs\/)?attachments\/([^)]+)\)/g)) names[m[2]]=m[1];
+  const attachments=(task.att || []).map((a,i)=>{
+    const copy=lang(a.zh || a.text,a.text);
+    const label=names[a.name] || (copy || '').match(/^#\s+([^\n]+)/)?.[1] || a.name;
+    return '<details class="brief-file" data-file="'+i+'"><summary>'+esc(label)+'</summary><div>'+briefMarkdown(task,copy)+'</div></details>';
+  }).join('');
+  const refs=Object.entries(task.prompt_references || {}).filter(([name])=>!brief.includes(name) && !(task.att||[]).some(a=>String(a.text).includes(name)||String(a.zh).includes(name)));
+  const more=refs.length ? '<details class="brief-file"><summary>'+lang('参考素材','Reference files')+'</summary><div class="reference-links">'+refs.map(([name,url])=>'<a href="'+esc(mediaLink(url))+'" target="_blank" rel="noopener">'+esc(name)+'</a>').join('')+'</div></details>' : '';
+  return '<section class="brief-block"><h2>'+lang('题面与交付要求','Task brief and deliverables')+'</h2>'+briefMarkdown(task,brief)+attachments+more+'</section>';
+}
+function mediaLink(url){return ExpertPages.viewer(url);}
+function mediaImage(url,alt){return '<img loading="lazy" data-media="'+esc(url)+'" alt="'+esc(alt)+'">';}
 
 function scoredArms(task) {
   return Object.keys(task.answer_scores || {});
@@ -317,42 +348,6 @@ function modelScore(task, arm) {
     `<span>${lang(labels[judge], {sol:'Sol',terra:'Terra',score:'Score'}[judge])} <strong>${value.toFixed(2)} / 100</strong></span>`).join('')}</div>`;
 }
 
-function galleryCard(task, arm) {
-  const reference = arm === 'reference';
-  const label = reference ? lang('参考', 'Reference') : classify(arm);
-  const images = task.gallery?.[arm] || [];
-  const cover = task.gallery_covers?.[arm] ? {url:task.gallery_covers[arm],name:{zh:'整体视图',en:'Overall view'}} : images[0];
-  const media = cover ? `<button type="button" class="gallery-cover" data-gallery="${esc(arm)}"
-    aria-label="${esc(label)} · ${lang('查看五视图','Open five views')}"><img data-media="${esc(cover.url)}" alt="${esc(label)} · ${esc(local(cover.name))}"><span>${lang('查看五视图','Five views')} ↗</span></button>` :
-    `<p class="no-delivery">${task.status?.[arm] === 'textures' ? lang('仅交付纹理','Textures only') : lang('未交付可展示画面','No visual submission')}</p>`;
-  return `<figure class="gallery-card">${media}<figcaption><b>${esc(label)}</b></figcaption>${modelScore(task,arm)}</figure>`;
-}
-
-function showGallery(task, arm) {
-  const images = task.gallery[arm];
-  const dialog = $('five-views');
-  const name = arm === 'reference' ? lang('参考','Reference') : classify(arm);
-  dialog.querySelector('h2').textContent = name + ' · ' + lang('五视图','Five views');
-  dialog.querySelector('.view-grid').innerHTML = images.map(img =>
-    `<figure><a href="${esc(ExpertPages.viewer(img.url))}" target="_blank" rel="noopener" aria-label="${esc(local(img.name))}"><img data-media="${esc(img.url)}" alt="${esc(local(img.name))}"></a>
-       <figcaption>${esc(local(img.name))}</figcaption></figure>`).join('');
-  const video = task.views.find(v => v.kind === 'video')?.[arm === 'reference' ? 'ref' : arm];
-  const motion = dialog.querySelector('.gallery-motion');
-  motion.innerHTML = video ? `<details><summary>${lang('交付动作视频','Submitted video')}</summary><video data-media="${esc(video)}" controls playsinline preload="none"></video></details>` : '';
-  dialog.showModal();
-}
-
-function renderStage(task) {
-  const available = scoredArms(task);
-  if (!available.includes(model.selected)) model.selected = available[0] || '';
-  const container = $('stage');
-  container.innerHTML = `<h2>${lang('参考与作答','Reference and submissions')}</h2><div class="gallery-cards">
-    ${galleryCard(task,'reference')}${available.map(arm=>galleryCard(task,arm)).join('')}</div>`;
-  container.onclick = event => {
-    const button = event.target.closest('[data-gallery]');
-    if (button) showGallery(task,button.dataset.gallery);
-  };
-}
 
 function condition(label, value) {
   if (Array.isArray(value)) {
@@ -367,100 +362,115 @@ const num = value => Number.isFinite(value) ? Number(value.toFixed(6)).toString(
 const viewNames = {front:'正面',side:'侧面',top:'顶部',close:'近景',preview:'整体预览',native:'原生工程',rear:'背面',reverse:'反向',underside:'底部',delivery_hero:'交付主视图',power_detail:'电源细节',rear_detail:'后部细节'};
 const viewName = id => model.rubricLanguage === 'zh' && viewNames[id] ? viewNames[id] + ' (' + id + ')' : id;
 
-function referenceNotes(task) {
-  if (task.delivery_source === 'animal') {
-    const groups = Object.values(task.groups).map(g => `<p><b>${esc(local(g.title))}</b>　${esc(local(g.reason))}</p>`).join('');
-    const maps=(task.region_maps||[]).map(m=>`<a href="${esc(ExpertPages.viewer(m.url))}" target="_blank" rel="noopener">${esc(local(m.name))}</a>`).join(' · ');
-    return `<details class="q-spec"><summary>${lang('评分维度与参考区域','Scoring dimensions and reference regions')}</summary>${groups}${maps}</details>`;
+function choiceField(task,section,key,legend,values,value,enabled,labels) {
+  const name=task.task+':'+section+':'+key;
+  const choices=values.map((n,i)=>'<label title="'+esc(labels[i])+'"><input type="radio" name="'+esc(name)+'" data-section="'+section+'" data-key="'+esc(key)+'" value="'+n+'" aria-label="'+esc(legend+' '+n+' '+labels[i])+'" '+(value===n?'checked ':'')+(enabled?'':'disabled')+'><span>'+n+'</span></label>').join('');
+  const clear=enabled?'<button class="mark-clear" type="button" data-clear="'+section+'" data-key="'+esc(key)+'" '+(value==null?'hidden':'')+'>'+lang('清除','Clear')+'</button>':'';
+  const old=value!=null && !values.includes(value)?'<small>'+lang('已存评分','Saved rating')+' '+esc(typeof value==='number'?value:lang('无法判断','Unjudgeable'))+'</small>':'';
+  return '<fieldset class="quick-mark"><legend>'+esc(legend)+'</legend><div class="grade-choices">'+choices+'</div>'+old+clear+'</fieldset>';
+}
+function weightCard(task,e,enabled){
+  const val=model.state._weights?.[task.task]?.[e.id];
+  return choiceField(task,'_weights',e.id,e.w<0?lang('扣分权重（分）','Penalty weight (points)'):lang('条目权重（分）','Criterion weight (points)'),[3,7,10],val,enabled,['3','7','10']);
+}
+function nativeCard(task,e,arm,enabled){
+  const key=arm+':'+e.id, labels=e.w<0?lang(['未出现','部分出现','完全出现'],['Absent','Partial','Full']):lang(['未达到','部分达到','完全达到'],['Not met','Partly met','Met']);
+  const note=model.state._arm_notes?.[task.task]?.[key];
+  return choiceField(task,'_anchors',key,e.w<0?lang('问题严重程度','Defect severity'):lang('作答达成度','Submission rating'),[0,0.5,1],currentRating(task.task,key),enabled,labels)+(note?'<small>'+esc(note)+'</small>':'');
+}
+
+const evidenceChoice = new Map();
+function panelOptions(bundle, entries) {
+  const choices=new Map();
+  for (const row of entries) for (const [judge,indices] of Object.entries(bundle?.items?.[row.id] || {})) {
+    for (const i of indices) {
+      if (!choices.has(i)) choices.set(i,{i,judges:new Set(),items:new Set()});
+      const option=choices.get(i);
+      option.judges.add(judge);option.items.add(row.id);
+    }
   }
-  const rules = lang(
-    '满分 100。主体细节占 96 分，整体陈列与接合占 3 分，原生工程可编辑性占 1 分。二值细节项有实质偏差时记 0。某类别未完全达标的可判基础项超过 40% 时，已得分乘以「完全达标项数 ÷ 可判基础项数 ÷ 60%」；否则保留全部已得分。一半达标保留 5/6，四分之一达标保留 5/12。独立负项命中时从分子扣除折算权重，同一缺陷不重复扣分。可判的正权非加分项计入分母。总分为 100 × 最终分子 ÷ 可判分母，范围 0–100，触发显式门槛时归零。原报告三轮分别投票，数值取中位数；有一轮弃权而另一对相同时保留该值，其他未确定项退出分子与分母。三轮均须返回，数值判词覆盖率至少 60%。',
-    'The scale totals 100 points: 96 for subject detail, 3 for overall presentation and assembly, and 1 for native-project editability. A material discrepancy scores 0 on a binary detail check. If more than 40% of assessable base items in a category fall short of full credit, multiply earned credit by the fully satisfied fraction divided by 60%. Otherwise retain all earned credit. One half fully satisfied retains 5/6; one quarter retains 5/12. Independent penalties deduct their allocated weight from the numerator when triggered. Do not count the same defect twice. Assessable positive, non-bonus items form the denominator. The final score is 100 times the final numerator divided by the assessable denominator, clamped to 0–100. An explicit hurdle resets it to zero when triggered. The source report takes the median of three independent votes. With one abstention and two equal votes, that common value stands. Other indeterminate items leave both numerator and denominator. All rounds must return and numeric verdicts must cover at least 60%.'
-  );
-  const budgetKeys=task.kind==='dynamic'?['source_weight','budget']:['source_weight','commission_budget','base_tiers','budget'];
-  const table = Object.entries(task.groups).map(([id,g])=>`<tr><td>${esc(id)} · ${esc(local(g.title))}</td>${budgetKeys.map(k=>`<td title="${esc(g[k])}">${num(g[k])}</td>`).join('')}</tr>`).join('');
-  const req = task.non_scoring.map(r=>`<li>${esc(r.id)} · ${esc(local(r.title))} ${esc((r.source_ids||[]).join(', '))}</li>`).join('');
-  const regions = task.regions.map(r=>`<li><b>${esc(r.id)} · ${esc(local(r.name))}</b>　${esc(viewName(r.view))}　${esc(r.rect.join(', '))}　${esc(r.criteria.join(', '))}　${esc(r.reference)}</li>`).join('');
-  return `<details class="q-spec"><summary>${lang('计分规则、类别权重与交付要求','Scoring rules, category budgets and delivery requirements')}</summary><p>${esc(task.kind==='dynamic' ? rules.replace('整体陈列与接合','整体呈现').replace('overall presentation and assembly','overall presentation') : rules)} ${task.local_points?lang('其中人物局部细节占 '+task.local_points+' 分。','Local character details carry '+task.local_points+' points.') : ''}</p><div class="mimo-table"><table class="t"><thead><tr>${(task.kind==='dynamic'?lang(['类别','源权重','折算预算'],['Category','Source weight','Effective budget']):lang(['类别','源权重','委托预算','基础档位合计','折算预算'],['Category','Source weight','Commission budget','Base tiers','Effective budget'])).map(k=>`<th>${k}</th>`).join('')}</tr></thead><tbody>${table}</tbody></table></div><h4>${lang('局部参考区域（视图、归一化坐标、类别、参考图）','Reference crops (view, normalized coordinates, categories, reference image)')}</h4><ul>${regions}</ul>${req?`<h4>${lang('不单独计分的交付要求','Delivery requirements without separate points')}</h4><ul>${req}</ul>`:''}</details>`;
+  return [...choices.values()];
 }
-
-function rubricCopy(r) {
-  return `<p class="original-weight">${lang('原始权重','Original weight')} <b>${esc(r.weight)}</b> ${lang('分','points')}</p>`;
-}
-
-function nativeCard(task,entry,arm,enabled) {
-  const key = arm+':'+entry.id, value = currentRating(task.task,key);
-  const name = task.task+':'+key, choices = [0,0.5,1];
-  const note = model.state._arm_notes?.[task.task]?.[key] || '';
-  const descriptions = entry.w < 0
-    ? lang(['未出现','部分出现','完全出现'],['Absent','Partly present','Fully present'])
-    : lang(['未达到','部分达到','完全达到'],['Not met','Partially met','Fully met']);
-  const old = value != null && !choices.includes(value);
-  return `<fieldset class="quick-mark"><legend>${esc(classify(arm))}</legend><div class="grade-choices">${choices.map((v,i)=>{
-    const hint = v===0.5 && entry.rubric?.expert_copy?.half ? local(entry.rubric.expert_copy.half) : descriptions[i];
-    return `<label title="${esc(hint)}"><input type="radio" name="${esc(name)}" data-anchor-key="${esc(key)}" value="${v}" aria-label="${esc(classify(arm)+' · '+entry.id+' · '+v+' · '+descriptions[i])}" ${value===v?'checked':''} ${enabled?'':'disabled'}><span>${v}</span></label>`;
-  }).join('')}</div>${old?`<small>${lang('已存评分','Saved rating')} ${esc(typeof value==='number'?value:lang('无法判断','Unjudgeable'))}</small>`:''}
-  ${value!=null&&enabled?`<button type="button" class="mark-clear" data-action="clear-mark" data-mark-key="${esc(key)}">${lang('清除','Clear')}</button>`:''}
-  ${note ? `<small class="saved-note">${esc(note)}</small>` : ''}</fieldset>`;
-}
-
-function renderSheet(task) {
-  const sheet = $('sheet');
-  if (!sheet) return;
-  const enabled = Boolean(model.expert && model.loaded);
-  const criteria = entries(task).filter(entry => !entry.removed);
-  const progress = taskProgress(task);
-  function row(entry) {
-    const rule = entry.rubric;
-    const copy = rule?.expert_copy;
-    const edit = model.state._rubrics?.[task.task]?.[entry.id];
-    const title = edit?.desc || local(copy?.title || rule?.title) || entry.desc;
-    const detail = local(copy?.guide || rule?.description);
-    const half = local(copy?.half);
-    const trigger = entry.w < 0 ? local(rule?.anchors?.['1']) : '';
-    const specificTrigger = trigger && !/两个可辨观察|两个可辨识|two discernible observations/i.test(trigger);
-    const marks = scoredArms(task).map(arm => nativeCard(task,entry,arm,enabled)).join('');
-    return `<article class="mimo-row" data-criterion="${esc(entry.id)}"><div><b>${esc(entry.id)}</b></div>
-      <div class="q-copy"><strong>${esc(title)}</strong>${detail && detail!==title ? `<p>${esc(detail)}</p>` : ''}
-      ${specificTrigger && trigger!==detail && trigger!==title ? `<p>${esc(trigger)}</p>` : ''}
-      ${half ? `<p class="half-guide"><b>0.5</b>　${esc(half)}</p>` : ''}
-      ${entry.min?condition(lang('专家补充条件','Expert condition'),entry.min):''}${entry.pass?condition(lang('专家补充说明','Expert note'),entry.pass):''}
-      ${rule ? rubricCopy(rule) : ''}</div><div class="mimo-ratings quick-marks">${marks}</div></article>`;
-  }
-  const groups = Object.entries(task.groups).map(([id,g]) => [local(g.title),criteria.filter(e=>e.rubric?.budget_group===id && e.w>=0)]);
-  groups.push([lang('独立扣分项','Independent penalties'),criteria.filter(e=>e.w<0)],
-    [lang('专家补充条目','Expert criteria'),criteria.filter(e=>e.added && e.w>=0)]);
-  const sections = groups.filter(([,rows])=>rows.length).map(([name,rows])=>
-    `<section><h3>${esc(name)}</h3>${rows.map(row).join('')}</section>`).join('');
-  sheet.innerHTML = `<h1>${esc(task.title || task.task)}</h1><div class="mimo-rubric-language">
-    <a class="btn small" data-action="jump-rubrics" href="#/t/${encodeURIComponent(task.task)}/rubrics">${lang('查看逐项评分细则','View scoring criteria')}</a>
-    <span class="seg" role="group" aria-label="语言">${[['zh','中文'],['en','English']].map(([id,t])=>
-       `<button type="button" data-action="rubric-language" data-id="${id}" class="${id===model.rubricLanguage?'on':''}" aria-pressed="${id===model.rubricLanguage}">${t}</button>`).join('')}</span></div>
-    <section class="expert-brief"><h2>${lang('题面','Task brief')}</h2><div class="mimo-prompt">${renderPrompt(task)}</div></section>
-    <h2 id="criteria-heading">${lang('逐项评分细则','Individual rubrics')}</h2>
-    <p class="score-instruction">${lang('逐项选择：0 未达到，0.5 部分达到，1 完全达到。扣分项按问题的严重程度选择。无法判断时可以留空。','Choose 0 for unmet, 0.5 for partially met, or 1 for fully met. For penalties, rate the severity of the defect. Leave a criterion blank if you cannot judge it.')}</p>
-    <p class="score-instruction">${enabled ? `<span id="rating-progress">${lang('已标注','Rated')} ${progress.completed} / ${progress.total}</span>` :
-      `<button class="btn" data-action="identify">${lang('填写姓名开始标注','Enter your name to rate')}</button>`}</p>
-    <div class="mimo-criteria">${sections}</div>`;
-  sheet.onchange = event => {
-    const el=event.target;
-    if (enabled && el.dataset.anchorKey) change(task.task,'_anchors',el.dataset.anchorKey,Number(el.value));
+function groupEvidence(task,arm,group,entries) {
+  const bundle=task.judge_evidence?.[arm], options=panelOptions(bundle,entries);
+  if (!options.length) return '<p class="no-plate">'+(bundle?.gate ? lang('该作答按交付检查直接计分，裁判未使用图像。','The delivery check determined this score without visual evidence.') : lang('这些条目的正式评分记录没有可展示的对照图。','The grading record contains no comparison image for these criteria.'))+'</p>';
+  const memory=task.task+'/'+arm+'/'+group;
+  const selected=options.find(x=>x.i===evidenceChoice.get(memory)) || options[0];
+  const name=p=>local(p.title) || (typeof p.title==='string'?p.title:p.code);
+  const judges=o=>[...o.judges].map(j=>({sol:'Sol',terra:'Terra',native:lang('裁判','Judge')}[j])).join(' / ');
+  const caption=o=>{
+    const p=bundle.plates[o.i];
+    if(p.round){
+      const entry=entries.find(e=>o.items.has(e.id));
+      return lang('第 '+p.round+' 轮','Round '+p.round)+' · '+(local(entry?.rubric?.expert_copy?.title) || name(p));
+    }
+    return judges(o)+' · '+p.code+' '+name(p);
   };
-  sheet.onclick = event => {
-    const button = event.target.closest('[data-action]');
-    if (!button) return;
-    const {action,id}=button.dataset;
-    if (action==='identify') return askName();
-    if (action==='clear-mark' && enabled) return change(task.task,'_anchors',button.dataset.markKey,null);
-    if (action==='jump-rubrics') { if (ExpertPages.routeHash()===button.hash.split('?')[0]){event.preventDefault();$('criteria-heading').scrollIntoView();}return; }
-    if (action==='rubric-language') {
-      model.rubricLanguage=id;localStorage.setItem('mimo-rubric-language',id);
-      renderStage(task);renderSheet(task);return;
+  const plate=bundle.plates[selected.i];
+  function figure(file,label) {
+    return '<figure><a class="review-image" target="_blank" rel="noopener" href="'+esc(mediaLink(file))+'">'+mediaImage(file,label)+'</a><figcaption>'+esc(label)+'</figcaption></figure>';
+  }
+  const img=plate.pair?figure(plate.pair,lang('左为参考，右为当前作答','Reference on the left, selected submission on the right')):
+    '<div class="paired-views">'+[[(plate.reference||[]),lang('参考','Reference')],[(plate.answer||[]),classify(arm)]].map(([files,label])=>'<div>'+files.map(f=>figure(f,label)).join('')+'</div>').join('')+'</div>';
+  const picker=options.length===1?'<span>'+esc(caption(selected))+'</span>':'<select data-evidence-group="'+esc(group)+'" aria-label="'+lang('切换评分对照图','Choose grading evidence')+'">'+options.map(o=>'<option value="'+o.i+'"'+(o===selected?' selected':'')+'>'+esc(caption(o))+'</option>').join('')+'</select>';
+  return '<div class="plate"><div class="plate-bar"><strong>'+lang('评分对照图','Grading evidence')+'</strong>'+picker+'</div>'+img+'<small>'+lang('对应条目','Criteria')+'　'+esc([...selected.items].join(' · '))+'</small></div>';
+}
+function renderSheet(task) {
+  const sheet=$('sheet');
+  if (!sheet)return;
+  const available=scoredArms(task), enabled=Boolean(model.expert && model.loaded);
+  if (!available.includes(model.selected)) model.selected=available[0];
+  const arm=model.selected;
+  const criteria=entries(task).filter(e=>!e.removed);
+  const ids=Object.keys(task.groups);
+  const groups=ids.map(id=>[id,local(task.groups[id].title),criteria.filter(e=>e.rubric?.budget_group===id)]);
+  groups.push(['extra',lang('其他评分条目','Other criteria'),criteria.filter(e=>!ids.includes(e.rubric?.budget_group))]);
+  function ratingRow(e) {
+    const rule=e.rubric, copy=rule?.expert_copy, edit=model.state._rubrics?.[task.task]?.[e.id];
+    const title=edit?.desc || local(copy?.title || rule?.title) || e.desc, detail=local(copy?.guide || rule?.description), half=local(copy?.half);
+    const trigger=e.w<0 ? local(rule?.anchors?.['1']) : '';
+    return '<article class="review-row" data-criterion="'+esc(e.id)+'"><div class="criterion-copy"><span class="criterion-id">'+esc(e.id)+(e.w<0?' · '+lang('扣分项','Penalty'):'')+'</span><h4>'+esc(title)+'</h4>'+
+      (detail && detail!==title?'<p>'+esc(detail)+'</p>':'')+(trigger&&trigger!==title&&trigger!==detail&&!/两个可辨观察|两个可辨识|two discernible observations/i.test(trigger)?'<p>'+esc(trigger)+'</p>':'')+
+      (half?'<p class="half-guide"><b>0.5</b>　'+esc(half)+'</p>':'')+
+      (e.min?condition(lang('专家补充条件','Expert condition'),e.min):'')+(e.pass?condition(lang('专家补充说明','Expert note'),e.pass):'')+
+      '</div><div class="review-controls">'+weightCard(task,e,enabled)+(arm?nativeCard(task,e,arm,enabled):'')+'</div></article>';
+  }
+  const completed=criteria.filter(e=>currentRating(task.task,arm+':'+e.id)!=null).length;
+  const sections=groups.filter(([, ,rows])=>rows.length).map(([id,name,rows])=>'<section class="review-group" data-group="'+esc(id)+'"><h3>'+esc(name)+'</h3><div class="group-evidence">'+groupEvidence(task,arm,id,rows)+'</div>'+rows.map(ratingRow).join('')+'</section>').join('');
+  const openFiles=[...sheet.querySelectorAll('details[data-file][open]')].map(el=>el.dataset.file);
+  sheet.innerHTML='<header class="review-title"><h1>'+esc(task.title || task.task)+'</h1><span class="seg">'+[['zh','中文'],['en','English']].map(([k,label])=>'<button type="button" data-lang="'+k+'" aria-pressed="'+(k===model.rubricLanguage)+'" class="'+(k===model.rubricLanguage?'on':'')+'">'+label+'</button>').join('')+'</span></header>'+
+    '<section class="answer-switch"><h2>'+lang('选择作答','Select a submission')+'</h2><div class="arm-tabs" role="group">'+available.map(a=>'<button type="button" data-arm="'+esc(a)+'" aria-pressed="'+(a===arm)+'">'+esc(classify(a))+'</button>').join('')+'</div>'+
+    (arm?modelScore(task,arm):'')+'<a class="review-jump" href="#/t/'+encodeURIComponent(task.task)+'/rubrics">'+lang('查看逐项评分细则 ↓','View scoring criteria ↓')+'</a></section>'+renderBrief(task)+'<div class="criteria-head"><h2 id="criteria-heading">'+lang('逐项评分细则','Individual rubrics')+'</h2><p>'+lang('权重选 3、7 或 10 分，同一条目在各作答间共用。达成度只记录到当前作答：0 未达到，0.5 部分达到，1 完全达到。扣分项按问题严重程度选择。','Choose a criterion weight of 3, 7 or 10, shared across submissions. For this submission choose 0 (unmet), 0.5 (partly met) or 1 (fully met). For penalties, rate the severity of the defect.')+'</p>'+
+    (enabled?'<span id="rating-progress">'+lang('当前作答已评','Rated for this submission')+' '+completed+' / '+criteria.length+'</span>':'<button class="btn" data-identify>'+lang('填写姓名开始标注','Enter your name to rate')+'</button>')+'</div>'+sections;
+  for (const i of openFiles) {const el=sheet.querySelector('details[data-file="'+i+'"]');if(el)el.open=true;}
+  function record(el,section,key,value) {
+    change(task.task,section,key,value,false);
+    if (!el.isConnected) return;
+    const field=el.closest('fieldset'), current=model.state[section]?.[task.task]?.[key];
+    for (const radio of field.querySelectorAll('input')) radio.checked=current!=null && Number(radio.value)===current;
+    field.querySelector('.mark-clear').hidden=current==null;
+    field.querySelector('small')?.remove();
+    if (section==='_anchors') {
+      const n=criteria.filter(e=>currentRating(task.task,arm+':'+e.id)!=null).length;
+      $('rating-progress').textContent=lang('当前作答已评','Rated for this submission')+' '+n+' / '+criteria.length;
     }
-    if (action==='reference') {
-      $('zoom-image').dataset.media=task.prompt_references?.[button.dataset.reference] || mainImage(task).data;
-      $('zoom').showModal();
-    }
+  }
+  sheet.onclick=event=>{
+    const b=event.target.closest('button');
+    if(!b)return;
+    if(b.hasAttribute('data-identify'))return askName();
+    if(b.dataset.arm){model.selected=b.dataset.arm;renderSheet(task);}
+    if(b.dataset.lang){model.rubricLanguage=b.dataset.lang;renderSheet(task);}
+    if(b.dataset.attachment!=null){const file=sheet.querySelector('details[data-file="'+Number(b.dataset.attachment)+'"]');if(file){file.open=true;file.scrollIntoView({block:'center'});}}
+    if(b.dataset.clear && enabled)record(b,b.dataset.clear,b.dataset.key,null);
+  };
+  sheet.onchange=event=>{
+    const el=event.target;
+    if(el.dataset.evidenceGroup){
+      const group=groups.find(([id])=>id===el.dataset.evidenceGroup);
+      evidenceChoice.set(task.task+'/'+arm+'/'+group[0],Number(el.value));
+      el.closest('.group-evidence').innerHTML=groupEvidence(task,arm,group[0],group[2]);
+    }else if(enabled && el.dataset.section)record(el,el.dataset.section,el.dataset.key,Number(el.value));
   };
 }
 
@@ -505,9 +515,9 @@ function editEntry(task, entry) {
 }
 
 function downloadCSV() {
-  const rows = [['专家','题目','Rubric','中文条目','English criterion','折算权重',...arms.flatMap(arm=>[classify(arm)+' 评分档位',classify(arm)+' 备注']),'已定稿','已删除']];
+  const rows = [['专家','题目','Rubric','中文条目','English criterion','折算权重','专家所选权重',...arms.flatMap(arm=>[classify(arm)+' 评分档位',classify(arm)+' 备注']),'已定稿','已删除']];
   for (const task of model.tasks) for (const entry of entries(task)) {
-    rows.push([model.expert,task.task,entry.id,entry.desc,entry.rubric?.title?.en || entry.rubric?.description?.en,entry.w,
+    rows.push([model.expert,task.task,entry.id,entry.desc,entry.rubric?.title?.en || entry.rubric?.description?.en,entry.w,model.state._weights?.[task.task]?.[entry.id],
       ...arms.flatMap(arm=>[currentRating(task.task,arm+':'+entry.id),model.state._arm_notes?.[task.task]?.[arm+':'+entry.id]]),
       model.state._final?.[task.task]?'是':'否',entry.removed?'是':'否']);
   }
@@ -589,9 +599,6 @@ $('who-form').onsubmit = event => {
 for (const button of document.querySelectorAll('[data-open-guide]')) {
   button.addEventListener('click', () => $('guide').showModal());
 }
-$('five-close').onclick = () => $('five-views').close();
-$('five-views').addEventListener('close',()=>{ $('five-views').querySelector('.gallery-motion').replaceChildren(); });
-$('five-views').addEventListener('click',e=>{if(e.target===$('five-views')) {const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close();}});
 $('zoom-close').onclick = () => $('zoom').close();
 addEventListener('hashchange', render);
 addEventListener('beforeunload', event => {

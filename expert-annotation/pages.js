@@ -218,7 +218,7 @@
     });
     observeMedia();
     const app = document.createElement('script');
-    app.src = new URL('app.js',location.href).href;
+    app.src = new URL(loader.dataset.app || 'app.js',location.href).href;
     document.body.append(app);
     addEventListener('online',retry);
     addEventListener('storage',e=>{if (e.key?.startsWith(pendingPrefix)) notify();});
