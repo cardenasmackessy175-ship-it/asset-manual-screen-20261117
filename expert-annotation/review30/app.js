@@ -335,9 +335,52 @@ function renderBrief(task) {
 }
 function mediaLink(url){return ExpertPages.viewer(url);}
 function mediaImage(url,alt){return '<img loading="lazy" data-media="'+esc(url)+'" alt="'+esc(alt)+'">';}
+function mediaVideo(url,label){
+  return '<video muted playsinline controls preload="metadata" data-media="'+esc(url)+'" aria-label="'+esc(label)+'"></video>';
+}
+function overview(task,arm) {
+  const labels = {
+    preview:lang('整体','Overview'), front:lang('正面','Front'), side:lang('侧面','Side'),
+    top:lang('俯视','Top'), close:lang('近景','Close-up'), left:lang('左侧','Left'),
+    back:lang('背面','Back'), clay:lang('灰模','Clay'), timeline:lang('动作序列','Motion sequence')
+  };
+  const ids = task.delivery_source === 'animal' ? ['delivery']
+    : task.delivery_source === 'bodyrom' ? ['front','left','back','clay','timeline']
+    : ['preview','front','side','top','close'];
+  const views = ids.map(id=>task.views?.find(v=>v.id===id && v.ref)).filter(Boolean);
+  if (!views.length) return '';
+  const video = views[0].kind === 'video';
+  const rows = [['ref',lang('参考','Reference')]];
+  if (arm) rows.push([arm,classify(arm)]);
+  function row([slot,label]) {
+    const header = '<div class="overview-label">'+esc(label)+'</div>';
+    if (!views.some(v=>v[slot])) {
+      return header+'<div class="overview-empty">'+lang('本次交付没有可展示的画面。','No visual submission was delivered.')+'</div>';
+    }
+    return header+views.map(view=>{
+      const url = view[slot];
+      if (!url) return '<span class="missing-view">—</span>';
+      if (video) return mediaVideo(url,label);
+      const alt = label+' · '+labels[view.id];
+      return '<a class="overview-image" target="_blank" rel="noopener" href="'+esc(mediaLink(url))+'">'+mediaImage(url,alt)+'</a>';
+    }).join('');
+  }
+  const headings = video ? '' : '<span></span>'+views.map(view=>'<span>'+labels[view.id]+'</span>').join('');
+  const title = video ? lang('动作对比','Motion comparison') : lang('整体对比','Overall comparison');
+  return '<section class="overview"><h2>'+title+'</h2><div class="overview-scroll"><div class="overview-grid'+
+    (video?' video-grid':'')+'" style="--views:'+views.length+'">'+headings+rows.map(row).join('')+'</div></div></section>';
+}
 
 function scoredArms(task) {
-  return Object.keys(task.answer_scores || {});
+  return Object.keys(task.answer_scores || {}).filter(arm => Number.isFinite(judgeScore(task, arm)));
+}
+
+function judgeScore(task, arm) {
+  const values = task.answer_scores?.[arm];
+  const info = task.score_details?.[arm];
+  const value = values?.sol ?? (task.delivery_source === 'animal' ? values?.score : undefined);
+  if (info && (info.revision !== 'v3.1' || Number(value?.toFixed(2)) >= 50)) return;
+  return value;
 }
 
 function modelScore(task, arm) {
@@ -420,9 +463,16 @@ function choiceField(task,section,key,legend,values,value,enabled,labels) {
   const old=value!=null && !values.includes(value)?'<small>'+lang('已存评分','Saved rating')+' '+esc(typeof value==='number'?value:lang('无法判断','Unjudgeable'))+'</small>':'';
   return '<fieldset class="quick-mark"><legend>'+esc(legend)+'</legend><div class="grade-choices">'+choices+'</div>'+old+clear+'</fieldset>';
 }
-function weightCard(task,e,enabled){
-  const val=model.state._weights?.[task.task]?.[e.id];
-  return choiceField(task,'_weights',e.id,e.w<0?lang('扣分权重（分）','Penalty weight (points)'):lang('条目权重（分）','Criterion weight (points)'),[3,7,10],val,enabled,['3','7','10']);
+function weightSelect(task, entry, enabled) {
+  const original = Math.abs(entry.rubric?.weight ?? entry.w);
+  const weight = model.state._weights?.[task.task]?.[entry.id] ?? original;
+  const label = entry.id + ' ' + (entry.w < 0 ? lang('扣分权重','Penalty weight') : lang('条目权重','Criterion weight'));
+  const options = [3, 7, 10].map(value =>
+    '<option value="'+value+'"'+(weight === value ? ' selected' : '')+'>'+value+'</option>'
+  ).join('');
+  const fallback = [3, 7, 10].includes(weight) ? '' : '<option hidden selected disabled>'+esc(weight)+'</option>';
+  return '<select class="weight-select" data-section="_weights" data-key="'+esc(entry.id)+'" aria-label="'+esc(label)+
+    '" title="'+esc(label+lang('，原始权重 ',' · original weight ')+original)+'"'+(enabled ? '' : ' disabled')+'>'+fallback+options+'</select>';
 }
 function nativeCard(task,e,arm,enabled){
   const key=arm+':'+e.id, labels=e.w<0?lang(['未出现','部分出现','完全出现'],['Absent','Partial','Full']):lang(['未达到','部分达到','完全达到'],['Not met','Partly met','Met']);
@@ -443,6 +493,7 @@ function panelOptions(bundle, entries) {
   return [...choices.values()];
 }
 function groupEvidence(task,arm,group,entries) {
+  if (!arm) return '';
   const bundle=task.judge_evidence?.[arm], options=panelOptions(bundle,entries);
   if (!options.length) return '<p class="no-plate">'+(bundle?.gate ? lang('该作答按交付检查直接计分，裁判未使用图像。','The delivery check determined this score without visual evidence.') : lang('这些条目的正式评分记录没有可展示的对照图。','The grading record contains no comparison image for these criteria.'))+'</p>';
   const memory=task.task+'/'+arm+'/'+group;
@@ -466,6 +517,17 @@ function groupEvidence(task,arm,group,entries) {
   const picker=options.length===1?'<span>'+esc(caption(selected))+'</span>':'<select data-evidence-group="'+esc(group)+'" aria-label="'+lang('切换评分对照图','Choose grading evidence')+'">'+options.map(o=>'<option value="'+o.i+'"'+(o===selected?' selected':'')+'>'+esc(caption(o))+'</option>').join('')+'</select>';
   return '<div class="plate"><div class="plate-bar"><strong>'+lang('评分对照图','Grading evidence')+'</strong>'+picker+'</div>'+img+'<small>'+lang('对应条目','Criteria')+'　'+esc([...selected.items].join(' · '))+'</small></div>';
 }
+function scoreTabs(task, available, selected) {
+  if (!available.length) return '';
+  const tabs = available.map(arm=>{
+    const delivery = task.score_details?.[arm]?.reason === 'empty' || task.judge_evidence?.[arm]?.gate;
+    const judge = delivery ? lang('交付检查','Delivery check') : '6.2-Sol';
+    return '<button type="button" data-arm="'+esc(arm)+'" aria-pressed="'+(arm===selected)+'">'+
+      '<span>'+esc(classify(arm))+'</span><span class="judge-points">'+judge+' <strong>'+
+      judgeScore(task,arm).toFixed(2)+'</strong> / 100</span></button>';
+  }).join('');
+  return '<h2>'+lang('选择作答','Select a submission')+'</h2><div class="arm-tabs" role="group">'+tabs+'</div>'+modelScore(task,selected);
+}
 function renderSheet(task) {
   const sheet=$('sheet');
   if (!sheet)return;
@@ -474,29 +536,40 @@ function renderSheet(task) {
   const arm=model.selected;
   const criteria=entries(task).filter(e=>!e.removed);
   const ids=Object.keys(task.groups);
-  const groups=ids.map(id=>[id,local(task.groups[id].title),criteria.filter(e=>e.rubric?.budget_group===id)]);
-  groups.push(['extra',lang('其他评分条目','Other criteria'),criteria.filter(e=>!ids.includes(e.rubric?.budget_group))]);
+  const penalties=criteria.filter(e=>e.w<0);
+  const regular=criteria.filter(e=>!(e.w<0));
+  const groups=ids.map(id=>[id,local(task.groups[id].title),regular.filter(e=>e.rubric?.budget_group===id)]);
+  groups.push(['extra',lang('其他评分条目','Other criteria'),regular.filter(e=>!ids.includes(e.rubric?.budget_group))]);
+  groups.push(['penalties',lang('扣分项','Penalties'),penalties]);
+  const penaltyJump=penalties.length
+    ? '<button class="review-jump" type="button" data-penalties>'+lang('扣分项（'+penalties.length+'）↓','Penalties ('+penalties.length+') ↓')+'</button>'
+    : '<span class="no-penalties">'+lang('本题无扣分项','No penalties for this task')+'</span>';
   function ratingRow(e) {
     const rule=e.rubric, copy=rule?.expert_copy, edit=model.state._rubrics?.[task.task]?.[e.id];
     const title=edit?.desc || local(copy?.title || rule?.title) || e.desc, detail=local(copy?.guide || rule?.description), half=local(copy?.half);
     const trigger=e.w<0 ? local(rule?.anchors?.['1']) : '';
-    return '<article class="review-row" data-criterion="'+esc(e.id)+'"><div class="criterion-copy"><span class="criterion-id">'+esc(e.id)+(e.w<0?' · '+lang('扣分项','Penalty'):'')+'</span><h4>'+esc(title)+'</h4>'+
+    return '<article class="review-row" data-criterion="'+esc(e.id)+'"><div class="criterion-copy"><div class="criterion-meta"><span class="criterion-id">'+esc(e.id)+'</span>'+weightSelect(task,e,enabled)+'</div><h4>'+esc(title)+'</h4>'+
       (detail && detail!==title?'<p>'+esc(detail)+'</p>':'')+(trigger&&trigger!==title&&trigger!==detail&&!/两个可辨观察|两个可辨识|two discernible observations/i.test(trigger)?'<p>'+esc(trigger)+'</p>':'')+
       (half?'<p class="half-guide"><b>0.5</b>　'+esc(half)+'</p>':'')+
       (e.min?condition(lang('专家补充条件','Expert condition'),e.min):'')+(e.pass?condition(lang('专家补充说明','Expert note'),e.pass):'')+
-      '</div><div class="review-controls">'+weightCard(task,e,enabled)+(arm?nativeCard(task,e,arm,enabled):'')+'</div></article>';
+      '</div><div class="review-controls">'+(arm?nativeCard(task,e,arm,enabled):'')+'</div></article>';
   }
   const completed=criteria.filter(e=>currentRating(task.task,arm+':'+e.id)!=null).length;
-  const sections=groups.filter(([, ,rows])=>rows.length).map(([id,name,rows])=>'<section class="review-group" data-group="'+esc(id)+'"><h3>'+esc(name)+'</h3><div class="group-evidence">'+groupEvidence(task,arm,id,rows)+'</div>'+rows.map(ratingRow).join('')+'</section>').join('');
+  const sections=groups.filter(([, ,rows])=>rows.length).map(([id,name,rows])=>{
+    const caption = id==='penalties' ? '<p class="penalty-guide">'+lang('按问题严重程度选择。0 未出现，0.5 部分出现，1 完全出现。','Rate defect severity. 0 absent, 0.5 partial, 1 full.')+'</p>' : '';
+    return '<section class="review-group" data-group="'+esc(id)+'"><h3 tabindex="-1">'+esc(name)+'</h3>'+caption+
+      (arm?'<div class="group-evidence">'+groupEvidence(task,arm,id,rows)+'</div>':'')+rows.map(ratingRow).join('')+'</section>';
+  }).join('');
   const openFiles=[...sheet.querySelectorAll('details[data-file][open]')].map(el=>el.dataset.file);
   sheet.innerHTML='<header class="review-title"><h1>'+esc(task.title || task.task)+'</h1><span class="seg">'+[['zh','中文'],['en','English']].map(([k,label])=>'<button type="button" data-lang="'+k+'" aria-pressed="'+(k===model.rubricLanguage)+'" class="'+(k===model.rubricLanguage?'on':'')+'">'+label+'</button>').join('')+'</span></header>'+
-    '<section class="answer-switch"><h2>'+lang('选择作答','Select a submission')+'</h2><div class="arm-tabs" role="group">'+available.map(a=>'<button type="button" data-arm="'+esc(a)+'" aria-pressed="'+(a===arm)+'">'+esc(classify(a))+'</button>').join('')+'</div>'+
-    (arm?modelScore(task,arm):'')+'<a class="review-jump" href="#/t/'+encodeURIComponent(task.task)+'/rubrics">'+lang('查看逐项评分细则 ↓','View scoring criteria ↓')+'</a></section>'+renderBrief(task)+'<div class="criteria-head"><h2 id="criteria-heading">'+lang('逐项评分细则','Individual rubrics')+'</h2><p>'+lang('权重选 3、7 或 10 分，同一条目在各作答间共用。达成度只记录到当前作答：0 未达到，0.5 部分达到，1 完全达到。扣分项按问题严重程度选择。','Choose a criterion weight of 3, 7 or 10, shared across submissions. For this submission choose 0 (unmet), 0.5 (partly met) or 1 (fully met). For penalties, rate the severity of the defect.')+'</p>'+
-    (enabled?'<span id="rating-progress">'+lang('当前作答已评','Rated for this submission')+' '+completed+' / '+criteria.length+'</span>':'<button class="btn" data-identify>'+lang('填写姓名开始标注','Enter your name to rate')+'</button>')+'</div>'+sections;
+    '<section class="answer-switch">'+scoreTabs(task,available,arm)+'<div class="review-links"><a class="review-jump" href="#/t/'+encodeURIComponent(task.task)+'/rubrics">'+lang('查看逐项评分细则 ↓','View scoring criteria ↓')+'</a>'+penaltyJump+'</div></section>'+
+    renderBrief(task)+overview(task,arm)+'<div class="criteria-head"><h2 id="criteria-heading">'+lang('逐项评分细则','Individual rubrics')+'</h2><p>'+
+    lang('0 未达到，0.5 部分达到，1 完全达到。点击编号旁的数字可调整权重，各作答共用。','0 unmet, 0.5 partly met, 1 fully met. Select the number beside an ID to change its weight across submissions.')+'</p>'+
+    (enabled ? (arm?'<span id="rating-progress">'+lang('当前作答已评','Rated for this submission')+' '+completed+' / '+criteria.length+'</span>':'') : '<button class="btn" data-identify>'+lang('填写姓名开始标注','Enter your name to rate')+'</button>')+'</div>'+sections;
   for (const i of openFiles) {const el=sheet.querySelector('details[data-file="'+i+'"]');if(el)el.open=true;}
   function record(el,section,key,value) {
     change(task.task,section,key,value,false);
-    if (!el.isConnected) return;
+    if (!el.isConnected || section==='_weights') return;
     const field=el.closest('fieldset'), current=model.state[section]?.[task.task]?.[key];
     for (const radio of field.querySelectorAll('input')) radio.checked=current!=null && Number(radio.value)===current;
     field.querySelector('.mark-clear').hidden=current==null;
@@ -510,6 +583,12 @@ function renderSheet(task) {
     const b=event.target.closest('button');
     if(!b)return;
     if(b.hasAttribute('data-identify'))return askName();
+    if(b.hasAttribute('data-penalties')){
+      const heading=sheet.querySelector('[data-group="penalties"] h3');
+      heading.focus({preventScroll:true});
+      heading.scrollIntoView({block:'start'});
+      return;
+    }
     if(b.dataset.arm){model.selected=b.dataset.arm;renderSheet(task);}
     if(b.dataset.lang){model.rubricLanguage=b.dataset.lang;renderSheet(task);}
     if(b.dataset.attachment!=null){const file=sheet.querySelector('details[data-file="'+Number(b.dataset.attachment)+'"]');if(file){file.open=true;file.scrollIntoView({block:'center'});}}
