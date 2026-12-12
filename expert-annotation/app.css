@@ -584,7 +584,12 @@ dialog .err:empty { display: none; }
 .brief-file{margin-top:9px;border-top:1px solid #e6eaec;padding:8px 0 0}.brief-file summary{width:fit-content;color:#225c66;font-weight:650;cursor:pointer}.brief-file>div{padding:5px 0 5px 14px}
 .brief-table{overflow:auto}.brief-table table{border-collapse:collapse;font-size:14px}.brief-table td,.brief-table th{padding:.25em .8em;text-align:left;border:1px solid #dde3e5}.brief-block a,.brief-block .linkish,.reference-links a{color:#145968;text-decoration:underline;overflow-wrap:anywhere}
 .criteria-head{margin:22px 0 12px}.criteria-head p,.no-plate,.plate small{font-size:13px;color:#53656d;line-height:1.55}.criteria-head p{margin:4px 0 7px}
-.review-group{overflow:hidden;margin:0 0 19px}.review-group>h3{padding:15px 19px 7px}.group-evidence{padding:0 18px 12px}
+.review-group{overflow:hidden;margin:0 0 19px}.review-group>h3{padding:15px 19px 7px}
+.criterion-block{border-top:1px solid #d6e1e3;scroll-margin-top:calc(var(--dock-top) + var(--totals-height) + 12px)}
+.criterion-block>.criterion-evidence{padding:13px 19px 0}
+.criterion-block>.review-row{border-top:0}
+.criterion-evidence .plate:only-child>:is(.review-image,.paired-views){max-height:clamp(190px,32dvh,340px)}
+@media(max-width:780px){.criterion-block>.criterion-evidence{padding:11px 12px 0}}
 .plate-bar{justify-content:space-between;gap:4px 12px;font-size:13px;line-height:1.5;margin-bottom:8px}.plate-bar span{color:#53656d}
 .plate-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .plate-grid>.plate{min-width:0;display:flex;flex-direction:column;gap:7px;border:1px solid #d6e1e3;border-radius:7px;background:#f5f8f8;padding:10px}
