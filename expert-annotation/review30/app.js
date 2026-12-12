@@ -362,6 +362,8 @@ function modelScore(task, arm) {
   }).join('');
   const notes = [];
   if (info?.reason === 'empty') notes.push(lang('提交目录中没有可评工程或展示文件。','No assessable project or presentation was delivered.'));
+  if (info?.reason === 'deducted') notes.push(lang('已交付，扣分前得 '+info.before_penalty.toFixed(2)+' 分，扣分后按 0 分计。','Delivered. Earned '+info.before_penalty.toFixed(2)+' points before deductions. Final score floored at zero.'));
+  if (info?.reason === 'unearned') notes.push(lang('已交付，可评得分项均未得分。','Delivered. No credit on assessable items.'));
   if (info?.reason === 'hurdle') notes.push(lang('触发一票否决项。','A mandatory requirement failed.'));
   if (info?.repaired) notes.push(lang('原版缺判，已按原条件补判','Missing original penalty rulings completed'));
   if (Number.isFinite(info?.debit)) {
