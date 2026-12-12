@@ -342,7 +342,274 @@ function mediaImage(url,alt){return '<img loading="lazy" data-media="'+esc(url)+
 function mediaVideo(url,label){
   return '<video muted playsinline controls preload="metadata" data-media="'+esc(url)+'" aria-label="'+esc(label)+'"></video>';
 }
+/* expert-motion-v1 */
+// Files remain catalog IDs. The existing pages.js binds and releases the decrypted media.
+const motionSettings = new WeakMap();
 function overview(task,arm) {
+  if (!task.motion) return stillOverview(task,arm);
+  const stills = (task.views||[]).filter(v=>v.kind!=='video'&&!String(v.ref||'').endsWith('.mp4'));
+  const gallery = stillOverview({...task,views:stills},arm);
+  const title = lang('动作对比','Motion');
+  const template = document.createElement('template');
+  template.innerHTML=gallery;
+  const images=template.content.querySelector('.overview-scroll');
+  if (images) images.removeAttribute('id');
+  return '<div class="overview-slot vm-slot"><section class="overview motion vm-panel" aria-label="'+title+'">'+
+    '<h2>'+title+'</h2><button type="button" class="overview-toggle" aria-controls="comparison-media" aria-expanded="true">'+
+    '<span>'+lang('收起','Hide')+'</span><span>'+lang('展开对比','Show views')+'</span></button>'+
+    '<div id="comparison-media" class="vm-inner">'+
+    '<div class="vm-head"><div class="vm-tabs">'+
+    '<button type="button" data-vm="video" aria-pressed="true">'+lang('动作视频','Video')+'</button>'+
+    (images?'<button type="button" data-vm="images" aria-pressed="false">'+lang('多视图','Views')+'</button>':'')+
+    '</div><div class="vm-selectors"></div></div>'+
+    '<div class="vm-player"><div class="vm-pair"></div>'+
+    '<div class="vm-control">'+
+    '<button type="button" data-vm="play" disabled>'+lang('播放','Play')+'</button>'+
+    '<button type="button" data-vm="prev" disabled>'+lang('上一帧','Prev')+'</button>'+
+    '<button type="button" data-vm="next" disabled>'+lang('下一帧','Next')+'</button>'+
+    '<select data-vm="speed" aria-label="'+lang('播放速度','Playback speed')+'">'+
+    '<option value="1">'+lang('原速 1×','1×')+'</option><option value=".5">'+lang('慢放 0.5×','0.5×')+'</option>'+
+    '<option value=".25">'+lang('慢放 0.25×','0.25×')+'</option></select>'+
+    '<div class="vm-seek"><input type="range" min="0" max="1" value="0" step="0.001" disabled aria-label="'+lang('同秒定位','Seek both videos')+'">'+
+    '<span class="vm-clock">0.00 / —</span></div>'+
+    '<button type="button" data-vm="expand">'+lang('放大','Enlarge')+'</button></div>'+
+    '<div class="vm-hint" role="status"></div></div>'+
+    (images?images.outerHTML:'')+'</div></section></div>';
+}
+
+function bindMotion(sheet,task,arm) {
+  const box=sheet.querySelector('.vm-panel');
+  if (!box) return;
+  const current=task.motion;
+  const get=q=>box.querySelector(q), button=k=>get('[data-vm="'+k+'"]');
+  const slot=box.parentElement, pair=get('.vm-pair'), speed=button('speed'), seek=get('.vm-seek input');
+  const hints=get('.vm-hint'), clock=get('.vm-clock'), selectors=get('.vm-selectors');
+  const valid=v=>v && /^[0-9a-f]{40}\.mp4$/i.test(v.src);
+  const state=motionSettings.get(task)||{time:0,rate:1,side:'side',gallery:false,mode:'both'};
+  motionSettings.set(task,state);
+  const angles=Object.entries(current.refs||{}).filter(([,v])=>valid(v));
+  if (!angles.some(([k])=>k===state.side)) state.side=angles[0]?.[0]||'';
+  const options=arms.filter(k=>valid(current.answers?.[k]));
+  let selected=arm||options[0], playing=false, job=0, raf=0, files=[], loaded=[], duration=0;
+  const frameRate=v=>Number.isFinite(+v?.fps)&&+v.fps>0?+v.fps:0;
+  const labels={side:lang('侧面','Side'),front:lang('正面','Front'),main:lang('主视','Main')};
+  const pause=()=>{
+    ++job; playing=false;
+    cancelAnimationFrame(raf);
+    for (const f of files) f.el.pause();
+    button('play').textContent=lang('播放','Play');
+  };
+  const speedKey=state.rate===1?'1':state.rate===.5?'.5':'.25';
+  speed.value=speedKey;
+  function selector(title,items,active,change) {
+    const s=document.createElement('select');
+    s.setAttribute('aria-label',title);
+    for(const [k,label] of items)s.add(new Option(label,k));
+    s.value=active;
+    s.onchange=()=>change(s.value);
+    selectors.append(s);
+    return s;
+  }
+  function controls() {
+    selectors.replaceChildren();
+    const ref=angles.find(([k])=>k===state.side)?.[1]||current.ref;
+    const ans=current.answers?.[selected];
+    if (angles.length>1) selector(lang('参考角度','Reference angle'),
+      angles.map(([k])=>[k,lang('参考 · ','Ref · ')+(labels[k]||k)]),state.side,k=>{state.side=k;mount();});
+    const choices=arms.filter(k=>options.includes(k)||arm===k);
+    if (choices.length>1) selector(lang('作答视频','Submission video'),choices.map(k=>[k,classify(k)]),selected,k=>{
+      const tab=[...sheet.querySelectorAll('.arm-tabs [data-arm]')].find(b=>b.dataset.arm===k);
+      if (tab&&k!==arm&&!document.fullscreenElement&&!box.classList.contains('vm-expanded')) {
+        pause();tab.click();return;
+      }
+      selected=k;mount();
+    });
+    const mode=valid(ref)&&valid(ans)?state.mode:valid(ref)?'ref':'answer';
+    if (valid(ref)&&valid(ans)) selector(lang('对比方式','Comparison mode'),[
+      ['both',lang('同秒对比','Synced')],['ref',lang('仅参考','Reference')],['answer',lang('仅作答','Submission')]
+    ],mode,k=>{state.mode=k;mount();});
+    return {ref,ans,mode};
+  }
+  function update() {
+    const s=state.time;
+    seek.value=String(s);
+    clock.textContent=s.toFixed(2)+' / '+(duration?duration.toFixed(2)+' s':'—');
+    for (const f of loaded) {
+      const t=Math.min(s,f.el.duration);
+      const fps=frameRate(f.info);
+      const frame=fps?Math.min(+f.info.frames||Math.round(f.el.duration*fps),Math.floor(t*fps+1e-5)+1):0;
+      f.output.textContent=(frame?lang('第 '+frame+' 帧','F '+frame)+' · ':'')+t.toFixed(2)+' s'+
+        (t>=f.el.duration&&duration>t?lang(' · 结束',' · End'):'');
+    }
+  }
+  function seekAll(t) {
+    pause();
+    if (!duration) return;
+    state.time=Math.max(0,Math.min(t,duration));
+    for (const f of loaded) f.el.currentTime=Math.min(f.el.duration,state.time);
+    update();
+  }
+  function updateReady() {
+    if (!box.isConnected) return;
+    loaded=files.filter(f=>!f.failed&&Number.isFinite(f.el.duration)&&f.el.duration>0);
+    const ready=files.length>0&&files.every(f=>f.failed||loaded.includes(f))&&loaded.length>0;
+    const stepInfo=loaded.find(f=>f.answer)||loaded[0];
+    duration=Math.max(0,...loaded.map(f=>f.el.duration));
+    seek.max=String(duration||1);
+    seek.disabled=button('play').disabled=!ready;
+    const fps=frameRate(stepInfo?.info);
+    for(const dir of ['prev','next']) {
+      const el=button(dir);
+      el.disabled=!ready||!fps;
+      el.title=fps?(stepInfo.answer?classify(selected):lang('参考','Reference'))+' · '+fps+' fps':lang('未提供帧率','Frame rate unavailable');
+    }
+    if (ready) seekAll(state.time);
+    else update();
+  }
+  function step(dir) {
+    const fps=frameRate((loaded.find(f=>f.answer)||loaded[0])?.info);
+    if(!fps||!duration)return;
+    const p=state.time*fps;
+    seekAll((dir>0?Math.floor(p+1e-5)+1:Math.ceil(p-1e-5)-1)/fps);
+  }
+  async function play() {
+    if (playing) {pause();return;}
+    if (!duration||button('play').disabled)return;
+    if (state.time>=duration-.001)seekAll(0);
+    const token=++job;
+    const running=loaded.filter(f=>state.time<f.el.duration);
+    const master=running.reduce((a,b)=>a.el.duration>=b.el.duration?a:b);
+    playing=true;
+    button('play').textContent=lang('暂停','Pause');
+    function tick() {
+      if (job!==token)return;
+      if (!box.isConnected||slot.classList.contains('folded')||document.hidden) {pause();return;}
+      state.time=master.el.currentTime;
+      for (const f of running) if(f!==master) {
+        const goal=Math.min(state.time,f.el.duration);
+        if(!f.el.seeking&&Math.abs(f.el.currentTime-goal)>.065) {
+          f.el.currentTime=goal;
+          if(f.el.paused&&goal<f.el.duration) f.el.play().catch(()=>{});
+        }
+      }
+      update();
+      if (master.el.ended||master.el.paused) {seekAll(state.time);return;}
+      raf=requestAnimationFrame(tick);
+    }
+    try {
+      await Promise.all(running.map(f=>{f.el.muted=true;f.el.playbackRate=state.rate;return f.el.play();}));
+      if(token===job)tick();
+    } catch {
+      if (token!==job)return;
+      pause();
+      hints.textContent=lang('无法播放，请重试或单独打开视频。','Unable to play. Retry or open a video separately.');
+    }
+  }
+  const failureObserver=new MutationObserver(records=>{
+    for(const r of records)if(r.target.title)files.find(f=>f.el===r.target)?.fail();
+  });
+  function append(info,answer) {
+    if(!valid(info))return;
+    const card=document.createElement('figure'), title=document.createElement('figcaption');
+    const name=answer?classify(selected):lang('参考','Reference');
+    const kind=answer?(info.kind==='render'?lang('工程渲染','Render'):lang('原片','Original')):labels[state.side];
+    const link=document.createElement('a'), output=document.createElement('span');
+    link.textContent=name+(kind?' · '+kind:'')+' ↗';
+    link.href=mediaLink(info.src);link.target='_blank';link.rel='noopener noreferrer';
+    link.title=lang('在新窗口打开视频','Open video separately');
+    output.textContent=lang('载入中','Loading');
+    title.append(link,output);
+    const el=document.createElement('video');
+    el.playsInline=true;el.muted=true;el.preload='auto';el.dataset.media=info.src;
+    el.setAttribute('aria-label',name);
+    const file={el,info,answer,output,failed:false,fail(){
+      if(file.failed||!files.includes(file))return;
+      file.failed=true;
+      output.textContent=lang('加载失败','Failed');
+      const retry=document.createElement('button');
+      retry.type='button';retry.textContent=lang('重新加载','Retry');retry.onclick=mount;
+      el.replaceWith(retry);
+      updateReady();
+    }};
+    failureObserver.observe(el,{attributes:true,attributeFilter:['title']});
+    el.onerror=file.fail;
+    el.onloadedmetadata=()=>{if(files.includes(file))updateReady();};
+    el.onclick=play;
+    card.append(title,el);
+    pair.append(card);
+    files.push(file);
+  }
+  function mount() {
+    pause();failureObserver.disconnect();
+    files=[];loaded=[];duration=0;
+    pair.replaceChildren();
+    const {ref,ans,mode}=controls();
+    const notices=[];
+    if(!valid(ans))notices.push(lang('当前作答暂无视频。','No video for this submission.'));
+    if(!valid(ref))notices.push(lang('暂无参考视频。','No reference video.'));
+    if(selected&&arm&&selected!==arm)notices.push(lang('仅预览 '+classify(selected)+'，评分对象仍为 '+classify(arm)+'。','Previewing '+classify(selected)+'. Ratings still apply to '+classify(arm)+'.'));
+    hints.textContent=notices.join(' ');
+    if(mode!=='answer')append(ref,false);
+    if(mode!=='ref')append(ans,true);
+    pair.classList.toggle('vm-single',files.length<2);
+    get('.vm-control').hidden=!files.length;
+    updateReady();
+  }
+  function setView(gallery) {
+    state.gallery=Boolean(gallery&&button('images'));
+    if(state.gallery)pause();
+    box.classList.toggle('motion',!state.gallery);
+    box.classList.toggle('vm-gallery',state.gallery);
+    button('video').setAttribute('aria-pressed',String(!state.gallery));
+    button('images')?.setAttribute('aria-pressed',String(state.gallery));
+    get('h2').textContent=state.gallery?lang('多视图','Views'):lang('动作对比','Motion');
+    if(!state.gallery&&!files.length)mount();
+    if(slot.classList.contains('floating')) positionOverview();
+  }
+  button('video').onclick=()=>setView(false);
+  if(button('images'))button('images').onclick=()=>setView(true);
+  button('play').onclick=play;
+  button('prev').onclick=()=>step(-1);
+  button('next').onclick=()=>step(1);
+  speed.onchange=()=>{state.rate=Number(speed.value);for(const f of loaded)f.el.playbackRate=state.rate;};
+  seek.oninput=()=>seekAll(Number(seek.value));
+  get('.overview-toggle').addEventListener('click',pause);
+  const expand=button('expand');
+  function zoom(on) {
+    box.classList.toggle('vm-expanded',on);
+    expand.textContent=on?lang('缩小','Shrink'):lang('放大','Enlarge');
+    expand.setAttribute('aria-pressed',String(on));
+  }
+  expand.onclick=async()=>{
+    if (document.fullscreenElement===box) {await document.exitFullscreen().catch(()=>{});return;}
+    if (box.classList.contains('vm-expanded')) {zoom(false);return;}
+    if (box.requestFullscreen&&document.fullscreenEnabled) {
+      try {await box.requestFullscreen();return;} catch {}
+    }
+    zoom(true);
+  };
+  box.onfullscreenchange=()=>zoom(document.fullscreenElement===box);
+  box.onkeydown=e=>{
+    if(e.key==='Escape'&&box.classList.contains('vm-expanded'))zoom(false);
+    if(e.target.matches('input,select,button,a')||state.gallery)return;
+    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();step(e.key==='ArrowRight'?1:-1);}
+    if(e.key===' '){e.preventDefault();play();}
+  };
+  pair.tabIndex=0;
+  pair.setAttribute('aria-label',lang('空格播放或暂停，方向键逐帧查看','Space to play or pause. Left and right to step.'));
+  const shortcut=document.createElement('button');
+  shortcut.className='review-jump';shortcut.type='button';
+  shortcut.textContent=lang('查看动作视频 ↓','Watch motion ↓');
+  shortcut.onclick=()=>{
+    if(slot.classList.contains('folded'))get('.overview-toggle').click();
+    setView(false);
+    window.scrollBy(0,slot.getBoundingClientRect().top-$('top').offsetHeight-10);
+  };
+  sheet.querySelector('.review-links')?.prepend(shortcut);
+  setView(state.gallery);
+}
+
+function stillOverview(task,arm) {
   const labels = {
     preview:lang('整体','Overview'), front:lang('正面','Front'), side:lang('侧面','Side'),
     top:lang('俯视','Top'), close:lang('近景','Close-up'), left:lang('左侧','Left'),
@@ -387,7 +654,7 @@ function positionOverview() {
     if (slot.classList.contains('floating') || slot.classList.contains('folded')) {
       slot.classList.remove('floating','folded');
       slot.removeAttribute('style');
-      slot.querySelector('button').setAttribute('aria-expanded','true');
+      slot.querySelector('.overview-toggle').setAttribute('aria-expanded','true');
     }
     return;
   }
@@ -873,6 +1140,7 @@ function renderSheet(task) {
     (enabled ? (arm?'<span id="rating-progress">'+lang('当前作答已评','Rated for this submission')+' '+completed+' / '+criteria.length+'</span>':'') : readOnly?'':'<button class="btn" data-identify>'+lang('填写姓名开始标注','Enter your name to rate')+'</button>')+'</div>'+rubricEdits.zones(task)+rubricEdits.toolbar(task,arm)+sections;
   rubricEdits.update(task,arm,criteria);
   for (const i of openFiles) {const el=sheet.querySelector('details[data-file="'+i+'"]');if(el)el.open=true;}
+  bindMotion(sheet, task, arm);
   bindOverview(sheet);
   function record(el,section,key,value) {
     change(task.task,section,key,value,false);
