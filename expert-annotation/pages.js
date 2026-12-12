@@ -147,9 +147,9 @@
     for (const [,b] of [...queued(legacyPendingPrefix), ...queued()]) if (b.expert === expert && b.batch === catalog.batch) patch(state,b);
     return {state:decodeMarks(state)};
   }
-  // Store v4.2 marks in the existing per-arm annotation fields. The server
+  // Store v4.3 marks in the existing per-arm annotation fields. The server
   // handles blind slot projection for _arm_notes in both applications.
-  const namespace=task=>catalog.items.find(t=>t.task===task)?.groups?.V43S01?'zones43':'zones42';
+  const namespace=task=>'zones43';
   function markKey(section,task,id) {
     let h=2166136261;
     for(const c of [namespace(task),section,task,id].join('/'))h=Math.imul(h^c.charCodeAt(0),16777619);
@@ -168,7 +168,7 @@
       const arm=channel==='_arm_notes',section=arm?'_anchors':'_weights';
       for(const [task,fields] of Object.entries(state[channel]||{})){
         for(const [key,text] of Object.entries(fields||{})){
-          if(typeof text!=='string'||!text.includes(namespace(task)))continue;
+          if(!catalog.items.some(t=>t.task===task)||typeof text!=='string'||!text.includes(namespace(task)))continue;
           try{
             const obj=JSON.parse(text),prefix=arm?key.slice(0,2):'';
             if(obj.type!==namespace(task)||obj.section!==section||key!==prefix+markKey(section,task,obj.id))continue;
@@ -181,6 +181,7 @@
     return fresh;
   }
   function save(body) {
+    if(!body.expert?.trim() || !catalog.items.some(t=>t.task===body.task)) throw Error('请填写姓名后再评审本批题目');
     body=toWire(body);
     if (body.batch !== catalog.batch) throw Error('评分批次不匹配');
     // Separate storage keys keep edits from other tabs or experts intact.

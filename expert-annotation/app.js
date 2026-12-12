@@ -10,7 +10,6 @@ const arms = ['A','F','B','D'];
 const unjudgeable = 'unjudgeable';
 const passScore = 6;
 
-const sources = {qwen8:'静态资产', bodyrom:'Body ROM 人物动作', animal:'动物', formal30:'本批盲评'};
 const stages = {draft: '未开始', scoring: '标注中', done: '已完成'};
 const referenceData = JSON.parse($('annotation-references')?.textContent || '{}');
 const rubricFields = ['desc', 'min', 'pass'];
@@ -20,7 +19,7 @@ let tasksFailed = false;
 const defaultMediaMode = '3d';
 const readOnly = !!ExpertPages.readOnly;
 const model = {
-  tasks: null, byId: {}, expert: readOnly ? '' : localStorage.getItem(rosterKey) || '', source: '', kind: '', taskFilter: '',
+  tasks: null, byId: {}, expert: readOnly ? '' : sessionStorage.getItem(rosterKey) || '', kind: '', taskFilter: '',
   state: {}, previews: {}, mediaMode: defaultMediaMode, table: [], selected: 'A', allMedia: true, image: 0, category: '',
   search: '', filter: 'all', rubricLanguage: 'zh', pending: 0, loaded: false, route: '', queue: Promise.resolve()
 };
@@ -40,7 +39,7 @@ function loadTasks() {
     tasksRequest = undefined;
   }).finally(() => {
     clearTimeout(timeout);
-    if (ExpertPages.routeHash() !== '#/stats') render();
+    render();
   });
   return tasksRequest;
 }
@@ -54,15 +53,17 @@ function message(text, error = false) {
 }
 
 function status(text) {
+  $('who-btn').hidden=readOnly;
+  $('nav-stats').hidden=!model.expert || !model.loaded;
   $('sync').textContent = ExpertPages.statusLabel(model.expert) || (text ?? (model.expert ? '已连接' : '只读'));
-  $('who-btn').textContent = model.expert ? model.expert + ' · 换人' : '写上名字';
+  $('who-btn').textContent = model.expert ? model.expert + ' · 换人' : '填写姓名评审';
 }
 
 function askName() {
   if (readOnly) return;
   if (model.pending) return message('请等标注保存完成', true);
   $('who-name').value = model.expert;
-  $('who-title').textContent = model.expert ? '换一个名字' : '先写上你的名字';
+  $('who-title').textContent = model.expert ? '换一个名字' : '填写评审姓名';
   $('who-cancel').textContent = model.expert ? '不换了' : '先只看看';
   $('who-clear').hidden = !model.expert;
   $('who').showModal();
@@ -75,10 +76,11 @@ async function setExpert(expert) {
   model.state = {};
   model.loaded = !expert;
   model.failed = false;
-  if (expert) localStorage.setItem(rosterKey, expert);
-  else localStorage.removeItem(rosterKey);
+  if (expert) sessionStorage.setItem(rosterKey, expert);
+  else sessionStorage.removeItem(rosterKey);
   if ($('who').open) $('who').close();
   if (!expert) return render();
+  render();
   status('读取标注中…');
   try {
     const result = await api('api/state?expert=' + encodeURIComponent(expert));
@@ -132,14 +134,13 @@ function entries(task) {
   return existing;
 }
 
-const anonymousArms = ['U','V','W'];
-function sourceMatches(task, source) {
-  return !source || (source === 'formal30' ? task.in_review : task.delivery_source === source);
-}
 function taskUrl(task) {
-  const blind = task.delivery_source === 'formal30' || (model.source === 'formal30' && task.in_review);
-  const url=(blind ? 'review30/' : '') + '#/t/' + encodeURIComponent(task.task);
-  return blind && !readOnly ? ExpertPages.invite(url) : url;
+  return '#/t/' + encodeURIComponent(task.task);
+}
+function astraScore(task) {
+  const score=judgeScore(task,'A');
+  return Number.isFinite(score)?'<strong>'+score.toFixed(2)+'</strong>':
+    ['review','image-review'].includes(task.score_details?.A?.revision)?'待复核':'待评';
 }
 function taskProgress(task) {
   const taskArms = scoredArms(task);
@@ -168,11 +169,7 @@ function classify(arm) { return modelNames[arm]; }
 function render() {
   const path = ExpertPages.routeHash().slice(1) || '/';
   const task = path.startsWith('/t/') ? model.byId[path.split('/')[2]] : null;
-  if (task?.delivery_source === 'formal30') {
-    location.replace('review30/' + location.hash);
-    return;
-  }
-  const isStats = path === '/stats';
+  const isStats = path === '/stats' && !!model.expert && model.loaded;
   if (!isStats && stopStatistics) {
     stopStatistics();
     stopStatistics = undefined;
@@ -224,7 +221,6 @@ function homeRows(tasks, personalized) {
   const query = model.search.trim().toLowerCase();
   const rows = tasks.filter(({task, progress}) =>
     (!model.category || model.category === task.cat) &&
-    sourceMatches(task, model.source) &&
     (!model.kind || model.kind === task.kind) &&
     (!personalized || model.taskFilter !== 'todo' || progress.stage !== 'done') &&
     (!personalized || model.taskFilter !== 'done' || progress.stage === 'done') &&
@@ -234,15 +230,10 @@ function homeRows(tasks, personalized) {
     const thumb = mainImage(task);
     return `<tr class="link" data-task="${esc(task.task)}"><td><div class="tcell">${thumb ? `<img class="thumb" data-media="${esc(thumb.data)}" alt="" loading="lazy">` : ''}
       <div><a class="mimo-link" href="${esc(taskUrl(task))}">${esc(task.title || task.task)}</a><div class="tid">${esc(task.task)} · ${task.kind === 'dynamic' ? '动态' : '静态'}</div></div></div></td>
-      <td>${esc(task.cat)}</td><td>${sourceBadge(task)}</td>
-      <td>${personalized ? `<span class="pill ${progress.stage === 'done' ? 'final' : 'draft'}">${stages[progress.stage]}</span>` : '—'}</td>
+      <td>${esc(task.cat)}</td><td class="batch-score">${astraScore(task)}</td>
+      ${personalized ? `<td><span class="pill ${progress.stage === 'done' ? 'final' : 'draft'}">${stages[progress.stage]}</span></td>` : ''}
       <td>${progress.n} 条</td><td class="mimo-progress">${personalized ? `<span>${progress.completed} / ${progress.total}</span><progress max="${Math.max(1, progress.total)}" value="${progress.completed}"></progress>` : `${progress.total} 格`}</td></tr>`;
-  }).join('') || '<tr><td colspan="6" class="mimo-empty">没有匹配的题目</td></tr>';
-}
-
-function sourceBadge(task) {
-  const label = sources[task.delivery_source] || '来源待确认';
-  return `<span class="pill ${task.delivery_source === 'first_100' ? 'you' : ''}">${esc(label)}</span>`;
+  }).join('') || '<tr><td colspan="5" class="mimo-empty">没有匹配的题目</td></tr>';
 }
 
 function renderHome() {
@@ -257,27 +248,23 @@ function renderHome() {
   const next = todo.find(({task, progress}) => progress.completed || progress.stage === 'scoring' ||
     Object.keys(model.state._rubrics?.[task.task] || {}).length)?.task || todo[0]?.task;
   const categories = ['静态资产','人物','动物'];
-  const sourceOptions = Object.entries(sources).map(([id, label]) => {
-    const count = model.tasks.filter(task => sourceMatches(task, id)).length;
-    return `<option value="${id}" ${id === model.source ? 'selected' : ''}>${label}（${count}）</option>`;
-  }).join('');
-  main.innerHTML = `<div class="page-head"><div><h1>全部题目 · ${model.tasks.length} 道</h1>
+  const scored=tasks.filter(({task})=>Number.isFinite(judgeScore(task,'A'))).length;
+  main.innerHTML = `<div class="page-head"><div><h1>全部题目 · ${model.tasks.length} 道 · v4.3</h1>
     <p class="lede">选择题目查看交付要求、评分对照图和逐项评分细则。</p></div></div>
-    <div class="totals"><div class="total"><div class="who">${personalized ? '我的标注进度' : '当前批次'}</div>
-      <div class="num"><b>${personalized ? `${completed}/${total} 格` : `${model.tasks.length} 道题`}</b>
+    <div class="totals"><div class="total"><div class="who">${personalized ? '我的标注进度' : 'Astra 评分进度'}</div>
+      <div class="num"><b>${personalized ? `${completed}/${total} 格` : `${scored} / ${model.tasks.length} 道已公布`}</b>
         ${personalized && next ? `<a class="btn primary mimo-resume" href="${esc(taskUrl(next))}">继续标注</a>` : ''}</div>
       ${personalized ? `<div class="bar"><i style="width:${total ? 100 * completed / total : 0}%"></i></div>` : ''}
       <div class="muted">${personalized ? `已完成 ${done} / ${model.tasks.length} 道题 · ` : ''}一格 = 一条评分条目 × 一个模型</div></div></div>
     <div class="mimo-tools"><select id="category" aria-label="分类"><option value="">全部分类</option>${categories.map(c =>
       `<option value="${esc(c)}" ${c === model.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-    <select id="delivery-source" aria-label="交付来源"><option value="">全部来源</option>${sourceOptions}</select>
     <select id="task-kind" aria-label="素材类型">${[['','全部类型'], ['static','静态题'], ['dynamic','动态题']].map(([id,label]) =>
       `<option value="${id}" ${id === model.kind ? 'selected' : ''}>${label}</option>`).join('')}</select>
     ${personalized ? `<select id="task-filter" aria-label="我的完成状态">${[['','全部进度'], ['todo','待完成'], ['done','已完成']].map(([id,label]) =>
       `<option value="${id}" ${id === model.taskFilter ? 'selected' : ''}>${label}</option>`).join('')}</select>` : ''}
     <input id="search" type="search" placeholder="搜索题目" aria-label="搜索题目" value="${esc(model.search)}"></div>
-    <div class="mimo-table"><table class="t"><thead><tr><th>题目</th><th>分类</th><th>交付来源</th><th>进行到</th><th>条目</th><th>${personalized ? '我的标注进度' : '标注格数'}</th></tr></thead><tbody id="task-list">${homeRows(tasks, personalized)}</tbody></table></div>`;
-  for (const [id, key] of [['category','category'], ['delivery-source','source'], ['task-kind','kind'], ['task-filter','taskFilter'], ['search','search']]) {
+    <div class="mimo-table"><table class="t"><thead><tr><th>题目</th><th>分类</th><th>Astra 评分</th>${personalized?'<th>进行到</th>':''}<th>条目</th><th>${personalized ? '我的标注进度' : '标注格数'}</th></tr></thead><tbody id="task-list">${homeRows(tasks, personalized)}</tbody></table></div>`;
+  for (const [id, key] of [['category','category'], ['task-kind','kind'], ['task-filter','taskFilter'], ['search','search']]) {
     $(id)?.addEventListener('input', event => {
       model[key] = event.target.value;
       $('task-list').innerHTML = homeRows(tasks, personalized);
@@ -458,8 +445,8 @@ function scoredArms(task) {
 function judgeScore(task, arm) {
   const values = task.answer_scores?.[arm];
   const info = task.score_details?.[arm];
-  const value = values?.sol ?? (task.delivery_source === 'animal' ? values?.score : undefined);
-  if (info && (!['v4.2','v4.3'].includes(info.revision) || Number(value?.toFixed(2)) >= 50)) return;
+  const value = values?.sol;
+  if (!info || (info.revision !== 'v4.3' || Number(value?.toFixed(2)) >= 50)) return;
   return value;
 }
 
@@ -476,7 +463,7 @@ function modelScore(task, arm) {
     ? '<span>'+lang('Terra 补充裁判','Terra')+' <strong>'+values.terra.toFixed(2)+' / 100</strong></span>'
     : '';
   const notes = [];
-  if (info) notes.push((task.groups.V43S01?'v4.3':'v4.2')+lang(' 重评',' regrade'));
+  if (info) notes.push('v4.3'+lang(' 重评',' regrade'));
   if (info?.reason === 'empty') notes.push(lang('提交目录中没有可评工程或展示文件。','No assessable project or presentation was delivered.'));
   if (info?.reason === 'deducted') notes.push(lang('已交付，扣分前得 '+info.before_penalty.toFixed(2)+' 分，扣分后按 0 分计。','Delivered. Earned '+info.before_penalty.toFixed(2)+' points before deductions. Final score floored at zero.'));
   if (info?.reason === 'unearned') notes.push(lang('已交付，可评得分项均未得分。','Delivered. No credit on assessable items.'));
@@ -495,17 +482,17 @@ function singleScore(task, arm) {
   const info = task.score_details?.[arm];
   const card = content => '<div class="answer-score" data-score-for="'+esc(arm)+'">'+content+'</div>';
   if (info?.revision === 'legacy-review') {
-    return card('<span>'+lang('原评分待复核 · 等待 v4.2 重评','Original under review · awaiting v4.2')+'</span>');
+    return card('<span>'+lang('原评分待复核 · 等待 v4.3 重评','Original under review · awaiting v4.3')+'</span>');
   }
-  if (info && !['v4.2','v4.3'].includes(info.revision)) {
-    return card('<span>'+(task.groups.V43S01?'v4.3':'v4.2')+lang(' 重评',' regrade')+' · <strong>'+
+  if (info && info.revision !== 'v4.3') {
+    return card('<span>'+'v4.3'+lang(' 重评',' regrade')+' · <strong>'+
       (info.revision === 'review' ? lang('待复核','Under review') : lang('等待有效评分','Pending'))+'</strong></span>');
   }
   const score = Object.entries(values).map(([judge, value]) => {
     let label = {sol:lang('Sol 主裁','Sol'),terra:lang('Terra 补充裁判','Terra'),score:lang('评分','Score')}[judge];
     if (info) {
       if (Number(value.toFixed(2)) >= 50) return lang('待复核','Under review');
-      label = (info.reason === 'empty' ? lang('交付检查','Delivery check') : 'Sol')+' · '+(task.groups.V43S01?'v4.3':'v4.2')+lang(' 重评',' regrade');
+      label = (info.reason === 'empty' ? lang('交付检查','Delivery check') : 'Sol')+' · '+'v4.3'+lang(' 重评',' regrade');
     }
     return '<span>'+esc(label)+' <strong>'+value.toFixed(2)+' / 100</strong></span>';
   }).join('');
@@ -619,7 +606,7 @@ const rubricEdits = (() => {
   let comparison = null;
   const localize = (value, language) => typeof value === 'string' ? value :
     value?.[language] ?? value?.zh ?? value?.en ?? '';
-  const ref = (task,kind,id,language) => [task.groups.V43S01?'zones43':'zones42',task.task,kind,id,language].join('/');
+  const ref = (task,kind,id,language) => ['zones43',task.task,kind,id,language].join('/');
   function keyFor(task,kind,id,language) {
     let hash = 2166136261;
     const identity = ref(task,kind,id,language);
@@ -656,7 +643,7 @@ const rubricEdits = (() => {
     };
     return {...original,...note};
   }
-  const editButton=(kind,id,changed)=>readOnly?'':'<button type="button" class="text-edit'+(changed?' edited':'')+'" '+
+  const editButton=(kind,id,changed)=>!model.expert || !model.loaded?'':'<button type="button" class="text-edit'+(changed?' edited':'')+'" '+
     'data-rubric-kind="'+kind+'" data-rubric-id="'+esc(id)+'" aria-label="'+
     esc(lang(kind==='stage'?'编辑阶段名':'编辑子项与评分标准',kind==='stage'?'Edit stage name':'Edit criterion and scoring criteria')+' '+id)+'">'+
     (changed?lang('已编辑','Edited'):lang('编辑','Edit'))+'</button>';
@@ -700,7 +687,7 @@ const rubricEdits = (() => {
   function zones(task) {
     const titles=['','形体构建','机理与结构','细节与精修'];
     const groups=Object.entries(task.groups).filter(([id,g])=>g.tier);
-    return '<nav class="zone-guide" aria-label="资产分区"><div><strong>资产分区与验收范围</strong><small>'+(task.groups.V43S01?'v4.3':'v4.2')+'</small></div>'+
+    return '<nav class="zone-guide" aria-label="资产分区"><div><strong>资产分区与验收范围</strong><small>'+'v4.3'+'</small></div>'+
       [1,2,3].map(t=>'<section><b>'+titles[t]+' · '+groups.filter(([id,g])=>g.tier===t).reduce((sum,[id,g])=>sum+g.weight,0)+' 分</b>'+
         groups.filter(([id,g])=>g.tier===t).map(([id,g])=>'<button data-step="'+esc(id)+'" type="button"><strong>'+esc(id.slice(-2))+'　'+esc(g.area)+'</strong><span>'+esc(g.scope)+'</span></button>').join('')+'</section>').join('')+'</nav>';
   }
@@ -977,7 +964,7 @@ function editEntry(task, entry) {
 }
 
 function downloadCSV() {
-  const exportArms = [...arms, ...anonymousArms];
+  const exportArms = arms;
   const exportName = arm => ({U:'作答一', V:'作答二', W:'作答三'})[arm] || classify(arm);
   const rows = [['专家','题目','Rubric','中文条目','English criterion','折算权重','专家所选权重',...exportArms.flatMap(arm=>[exportName(arm)+' 评分档位',exportName(arm)+' 备注']),'已定稿','已删除','阶段名称','子项名称','评分说明','0 档标准','0.5 档标准','1 档标准','Stage','Criterion','Guide','0','0.5','1']];
   for (const task of model.tasks) for (const entry of entries(task)) {
@@ -990,7 +977,7 @@ function downloadCSV() {
     return '"' + (/^[=+\-@\t\r]/.test(text) ? "'" : '') + text.replaceAll('"','""') + '"';
   }).join(',')).join('\r\n');
   const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
-  const a = document.createElement('a'); a.href = url; a.download = 'assets-14-' + model.expert + '.csv'; a.click();
+  const a = document.createElement('a'); a.href = url; a.download = 'assets-v4.3-' + model.expert + '.csv'; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
@@ -1053,7 +1040,7 @@ function renderStats() {
 }
 
 $('who-btn').onclick = askName;
-$('who-cancel').onclick = () => { sessionStorage.setItem('expert-pages.browse','1'); $('who').close(); };
+$('who-cancel').onclick = () => { $('who').close(); };
 $('who-clear').onclick = () => setExpert('');
 $('who-form').onsubmit = event => {
   event.preventDefault();
@@ -1071,4 +1058,3 @@ addEventListener('beforeunload', event => {
 
 render();
 if (model.expert) setExpert(model.expert);
-else if (!readOnly && ExpertPages.routeHash() !== '#/stats' && !$('guide')?.open && !sessionStorage.getItem('expert-pages.browse')) askName();

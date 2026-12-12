@@ -12,25 +12,25 @@
 <header id="top">
   <a class="brand" href="#/">资产专家标注台</a>
   <nav class="nav" aria-label="主导航">
-    <a href="review30/#/">本批盲评（28 题）</a><a id="nav-tasks" href="#/">题目</a><a id="nav-stats" href="#/stats">统计</a>
+    <a id="nav-tasks" href="#/">题目</a><a hidden id="nav-stats" href="#/stats">统计</a>
     <button type="button" data-open-guide aria-haspopup="dialog" aria-controls="guide">教程</button>
   </nav>
   <span class="crumb" id="crumb"></span><div class="spacer"></div>
   <span class="ro-badge" id="sync" role="status"></span>
-  <button type="button" class="who-btn" id="who-btn">写上名字</button>
+  <button type="button" class="who-btn" hidden id="who-btn">填写姓名评审</button>
 </header>
 <main id="main" class="page" aria-live="off">正在加载题目…</main>
 <div id="toast" role="status" aria-live="polite"></div>
 <dialog id="who">
   <form id="who-form">
-    <h2 id="who-title">先写上你的名字</h2>
+    <h2 id="who-title">填写评审姓名</h2>
     <p>你改的每一条、打的每一个分都会记在这个名字下面，方便之后核对。</p>
     <input id="who-name" aria-label="标注人姓名" maxlength="40" autocomplete="off" placeholder="比如：杨老师" required>
     <div class="dlg-actions">
       <button type="button" class="btn quiet who-guide" data-open-guide aria-haspopup="dialog" aria-controls="guide">查看教程</button>
       <button type="button" class="btn quiet" id="who-clear" hidden>清掉名字</button>
       <button type="button" class="btn" id="who-cancel">先只看看</button>
-      <button type="submit" class="btn primary">开始</button>
+      <button type="submit" class="btn primary">开始评审</button>
     </div>
   </form>
 </dialog>
@@ -39,10 +39,10 @@
     <h2 id="guide-title">资产标注指南</h2>
     <form method="dialog"><button class="btn small" aria-label="关闭教程" autofocus>关闭</button></form>
   </header>
-  <div class="guide-body"><p>选择一份作答，展开题面附件查看完整要求。每组细则上方并列展示评分对照图，点击图片可放大。</p><p>填写姓名后，给每条细则选 3、7 或 10 分的权重，并针对当前作答勾选 0、0.5 或 1。选择会自动保存。</p></div>
+  <div class="guide-body"><p>选择一份作答，展开题面附件查看完整要求。每组细则上方并列展示评分对照图，点击图片可放大。</p><p>受邀专家填写姓名后，可以给每条细则选 3、7 或 10 分的权重，并针对当前作答勾选 0、0.5 或 1。选择会自动保存。</p></div>
 </dialog>
 <dialog id="zoom"><button class="btn" id="zoom-close" aria-label="关闭大图">关闭</button><img id="zoom-image" alt="参考大图"></dialog>
 <script id="annotation-references" type="application/json">{}</script>
-<script defer src="pages.js?v=0406bef0cefe" data-app="app.js?v=1d82ecabbb10" data-view="" data-reader="1cb9d9bf060563c80d2d7b179dc78787e0a680bf.json.gz" data-catalog="c2e83082539cdc756453c9b77b9838cda7b42a8c.json.gz"></script>
+<script defer src="pages.js?v=e68265718953" data-app="app.js?v=37f95b4536ca" data-view="" data-reader="1986d987b6fa7d9855a4b3b99f912ec8d7d094ac.json.gz" data-catalog="b2cada5091e58df84ea0346b3e6bc6318c829897.json.gz"></script>
 </body>
 </html>
