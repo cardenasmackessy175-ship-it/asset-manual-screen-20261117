@@ -341,6 +341,31 @@ function scoredArms(task) {
 }
 
 function modelScore(task, arm) {
+  // Older live layouts render the primary score under the answer tabs.
+  if (typeof judgeScore !== 'function') return singleScore(task, arm);
+  const values = task.answer_scores?.[arm];
+  if (!values) return '';
+  const info = task.score_details?.[arm];
+  const card = content => '<div class="answer-score" data-score-for="'+esc(arm)+'">'+content+'</div>';
+  if (!Number.isFinite(judgeScore(task,arm))) return '';
+  const score = Number.isFinite(values.terra)
+    ? '<span>'+lang('Terra 补充裁判','Terra')+' <strong>'+values.terra.toFixed(2)+' / 100</strong></span>'
+    : '';
+  const notes = [];
+  if (info) notes.push(lang('v3.1 重评','v3.1 regrade'));
+  if (info?.reason === 'empty') notes.push(lang('提交目录中没有可评工程或展示文件。','No assessable project or presentation was delivered.'));
+  if (info?.reason === 'deducted') notes.push(lang('已交付，扣分前得 '+info.before_penalty.toFixed(2)+' 分，扣分后按 0 分计。','Delivered. Earned '+info.before_penalty.toFixed(2)+' points before deductions. Final score floored at zero.'));
+  if (info?.reason === 'unearned') notes.push(lang('已交付，可评得分项均未得分。','Delivered. No credit on assessable items.'));
+  if (info?.reason === 'hurdle') notes.push(lang('触发一票否决项。','A mandatory requirement failed.'));
+  if (info?.repaired) notes.push(lang('原版缺判，已按原条件补判','Missing original penalty rulings completed'));
+  if (Number.isFinite(info?.debit)) {
+    const items = Object.entries(info.penalties).map(([key,value]) => key+' −'+value.toFixed(2)).join(' · ');
+    notes.push(lang('已计入独立扣分 ','Includes independent deductions of ')+info.debit.toFixed(2)+lang(' 分',' pts')+(items?'  ('+items+')':''));
+  }
+  return score || notes.length ? card(score+(notes.length?'<span class="score-note">'+esc(notes.join(' · '))+'</span>':'')) : '';
+}
+
+function singleScore(task, arm) {
   const values = task.answer_scores?.[arm];
   if (!values) return '';
   const info = task.score_details?.[arm];
