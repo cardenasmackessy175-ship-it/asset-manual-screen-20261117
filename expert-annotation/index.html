@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>资产专家标注台</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top">
+  <a class="brand" href="#/">资产专家标注台</a>
+  <nav class="nav" aria-label="主导航">
+    <a href="review30/#/">本批盲评（28 题）</a><a id="nav-tasks" href="#/">题目</a><a id="nav-stats" href="#/stats">统计</a>
+    <button type="button" data-open-guide aria-haspopup="dialog" aria-controls="guide">教程</button>
+  </nav>
+  <span class="crumb" id="crumb"></span><div class="spacer"></div>
+  <span class="ro-badge" id="sync" role="status"></span>
+  <button type="button" class="who-btn" id="who-btn">写上名字</button>
+</header>
+<main id="main" class="page" aria-live="off">正在加载题目…</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="who">
+  <form id="who-form">
+    <h2 id="who-title">先写上你的名字</h2>
+    <p>你改的每一条、打的每一个分都会记在这个名字下面，方便之后核对。</p>
+    <input id="who-name" aria-label="标注人姓名" maxlength="40" autocomplete="off" placeholder="比如：杨老师" required>
+    <div class="dlg-actions">
+      <button type="button" class="btn quiet who-guide" data-open-guide aria-haspopup="dialog" aria-controls="guide">查看教程</button>
+      <button type="button" class="btn quiet" id="who-clear" hidden>清掉名字</button>
+      <button type="button" class="btn" id="who-cancel">先只看看</button>
+      <button type="submit" class="btn primary">开始</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="guide" aria-labelledby="guide-title">
+  <header class="guide-head">
+    <h2 id="guide-title">资产标注指南</h2>
+    <form method="dialog"><button class="btn small" aria-label="关闭教程" autofocus>关闭</button></form>
+  </header>
+  <div class="guide-body"><p>填写姓名后即可标注。点击参考或作答的封面图查看五视图。</p><p>在「逐项评分细则」中查看判据和原始权重。每份作答每条可选 0、0.5 或 1，选择后自动保存。可随时切换中文或 English。</p></div>
+</dialog>
+<dialog id="five-views" aria-labelledby="five-title"><header><h2 id="five-title"></h2><button type="button" class="btn" id="five-close" autofocus>关闭</button></header><div class="view-grid"></div><div class="gallery-motion"></div></dialog>
+<dialog id="zoom"><button class="btn" id="zoom-close" aria-label="关闭大图">关闭</button><img id="zoom-image" alt="参考大图"></dialog>
+<script id="annotation-references" type="application/json">{}</script>
+<script defer src="pages.js" data-view="" data-catalog="428df3c41dc22dd631df77fb4635d87206e8893e.json.gz"></script>
+</body>
+</html>
