@@ -181,9 +181,9 @@
     return fresh;
   }
   function save(body) {
-    if(!body.expert?.trim() || !catalog.items.some(t=>t.task===body.task)) throw Error('请填写姓名后再评审本批题目');
+    if(!body.expert?.trim() || !catalog.items.some(t=>t.task===body.task)) throw Error('请填写姓名后再评审题目');
     body=toWire(body);
-    if (body.batch !== catalog.batch) throw Error('评分批次不匹配');
+    if (body.batch !== catalog.batch) throw Error('评分版本不匹配');
     // Separate storage keys keep edits from other tabs or experts intact.
     const label = pendingPrefix + Date.now().toString().padStart(15,'0') + '.' + sequence().toString().padStart(8,'0') + '.' + crypto.randomUUID();
     localStorage.setItem(label,JSON.stringify(body));
@@ -207,7 +207,7 @@
       for (const [slot,b] of queued(prefix)) {
         if (prefix===legacyPendingPrefix && queued().length) break;
         try {
-          if (!Object.hasOwn(routes,b.batch)) throw Error('未知评分批次');
+          if (!Object.hasOwn(routes,b.batch)) throw Error('未知评分版本');
           await request(catalog.apiRoot+routes[b.batch]+'api/update',b);
           const cacheKey = (prefix===pendingPrefix ? editPrefix : storagePrefix)+'state.'+routes[b.batch]+'.'+b.expert;
           try {
