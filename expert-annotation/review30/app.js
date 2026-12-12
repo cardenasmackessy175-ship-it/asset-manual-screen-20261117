@@ -10,7 +10,7 @@ const arms = ['U','V','W'];
 const unjudgeable = 'unjudgeable';
 const passScore = 6;
 
-const sources = {formal30:'30 题盲评'};
+const sources = {formal30:'本批盲评'};
 const stages = {draft: '未开始', scoring: '标注中', done: '已完成'};
 const referenceData = JSON.parse($('annotation-references')?.textContent || '{}');
 const rubricFields = ['desc', 'min', 'pass'];
@@ -244,7 +244,7 @@ function renderHome() {
     const count = model.tasks.filter(task => task.delivery_source === id).length;
     return `<option value="${id}" ${id === model.source ? 'selected' : ''}>${label}（${count}）</option>`;
   }).join('');
-  main.innerHTML = `<div class="page-head"><div><h1>原 30 题盲评</h1><p>已开放 28 / 30 道题</p>
+  main.innerHTML = `<div class="page-head"><div><h1>本批盲评 · ${model.tasks.length} 道题</h1>
     <p class="lede">每道题有三份匿名作答，请按照逐项评分细则分别标注。扣分项选择错误的命中程度。</p></div></div>
     <div class="totals"><div class="total"><div class="who">${personalized ? '我的标注进度' : '当前批次'}</div>
       <div class="num"><b>${personalized ? `${completed}/${total} 格` : `${model.tasks.length} 道题`}</b>
