@@ -87,13 +87,17 @@
       }
     }).observe(document.body, {subtree:true,childList:true,attributes:true,attributeFilter:['data-media']});
   }
-  const pendingPrefix = storagePrefix + 'update.';
-  const stateSlot = expert => storagePrefix + 'state.' + view + '.' + expert;
-  const readCache = expert => JSON.parse(localStorage.getItem(stateSlot(expert)) || '{}');
-  function queued() {
-    return Object.keys(localStorage).filter(k => k.startsWith(pendingPrefix)).sort()
+  const legacyPendingPrefix = storagePrefix + 'update.';
+  const editPrefix = storagePrefix + 'zones42.';
+  const pendingPrefix = editPrefix + 'update.';
+  const stateSlot = expert => editPrefix + 'state.' + view + '.' + expert;
+  const readCache = expert => JSON.parse(localStorage.getItem(stateSlot(expert)) ||
+    localStorage.getItem(storagePrefix+'state.'+view+'.'+expert) || '{}');
+  function queued(prefix=pendingPrefix) {
+    return Object.keys(localStorage).filter(k => k.startsWith(prefix)).sort()
       .map(k => [k,JSON.parse(localStorage.getItem(k))]).filter(([,b]) => b);
   }
+  const needsSync = () => queued().length || queued(legacyPendingPrefix).length;
   function patch(state, change) {
     const section = state[change.section] ||= {};
     if (change.key === null) section[change.task] = change.value;
@@ -140,10 +144,43 @@
       state = readCache(expert);
       wasOffline = true;
     }
-    for (const [,b] of queued()) if (b.expert === expert && b.batch === catalog.batch) patch(state,b);
-    return {state};
+    for (const [,b] of [...queued(legacyPendingPrefix), ...queued()]) if (b.expert === expert && b.batch === catalog.batch) patch(state,b);
+    return {state:decodeMarks(state)};
+  }
+  // Store v4.2 marks in the existing per-arm annotation fields. The server
+  // handles blind slot projection for _arm_notes in both applications.
+  function markKey(section,task,id) {
+    let h=2166136261;
+    for(const c of ['zones42',section,task,id].join('/'))h=Math.imul(h^c.charCodeAt(0),16777619);
+    return 'N-'+(h>>>0).toString(16).padStart(8,'0');
+  }
+  function toWire(body) {
+    const {section,key,task,value}=body;
+    if(!['_anchors','_weights'].includes(section))return body;
+    const rating=section==='_anchors',id=rating?key.slice(2):key,arm=rating?key.slice(0,2):'';
+    return {...body,section:rating?'_arm_notes':'_notes',key:arm+markKey(section,task,id),
+      value:JSON.stringify({type:'zones42',id,section,value})};
+  }
+  function decodeMarks(state) {
+    const fresh={_expert:state._expert,_notes:state._notes||{},_anchors:{},_weights:{},_rubrics:{},_arm_notes:{},_final:{}};
+    for(const channel of ['_notes','_arm_notes']){
+      const arm=channel==='_arm_notes',section=arm?'_anchors':'_weights';
+      for(const [task,fields] of Object.entries(state[channel]||{})){
+        for(const [key,text] of Object.entries(fields||{})){
+          if(typeof text!=='string'||!text.includes('"zones42"'))continue;
+          try{
+            const obj=JSON.parse(text),prefix=arm?key.slice(0,2):'';
+            if(obj.type!=='zones42'||obj.section!==section||key!==prefix+markKey(section,task,obj.id))continue;
+            if(!(arm?[0,0.5,1,null]:[3,7,10,null]).includes(obj.value))continue;
+            (fresh[section][task] ||= {})[prefix+obj.id]=obj.value;
+          }catch{}
+        }
+      }
+    }
+    return fresh;
   }
   function save(body) {
+    body=toWire(body);
     if (body.batch !== catalog.batch) throw Error('评分批次不匹配');
     // Separate storage keys keep edits from other tabs or experts intact.
     const label = pendingPrefix + Date.now().toString().padStart(15,'0') + '.' + sequence().toString().padStart(8,'0') + '.' + crypto.randomUUID();
@@ -162,20 +199,26 @@
     async function run() {
       syncNotice = '';
       // Re-read under the lock so an acknowledged change cannot be replayed after a newer one.
-      for (const [slot,b] of queued()) {
+      // Keep the existing shared Web Lock and wire payloads. A rejected
+      // legacy update stays in its original queue without blocking this page.
+      for (const prefix of [pendingPrefix,legacyPendingPrefix]) {
+      for (const [slot,b] of queued(prefix)) {
+        if (prefix===legacyPendingPrefix && queued().length) break;
         try {
           if (!Object.hasOwn(routes,b.batch)) throw Error('未知评分批次');
           await request(catalog.apiRoot+routes[b.batch]+'api/update',b);
-          const cacheKey = storagePrefix+'state.'+routes[b.batch]+'.'+b.expert;
+          const cacheKey = (prefix===pendingPrefix ? editPrefix : storagePrefix)+'state.'+routes[b.batch]+'.'+b.expert;
           try {
             const state = JSON.parse(localStorage.getItem(cacheKey) || '{}');
             patch(state,b); localStorage.setItem(cacheKey,JSON.stringify(state));
           } catch {}
           localStorage.removeItem(slot);
         } catch (error) {
-          syncNotice = error.status && error.status < 500 ? '本机已保存，同步失败：'+error.message : '本机已保存，等待同步';
+          if (prefix===pendingPrefix) syncNotice = error.status && error.status < 500 ? '本机已保存，同步失败：'+error.message : '本机已保存，等待同步';
           break;
         }
+      }
+      if (syncNotice) break;
       }
     }
     const work = navigator.locks ? navigator.locks.request(storagePrefix+'sync',run) : run();
@@ -186,7 +229,7 @@
     return activeSync;
   }
   function retry() {
-    if (queued().length) flush();
+    if (needsSync()) flush();
     if (wasOffline && !document.hidden) dispatchEvent(new Event('expert-pages-reconnect'));
   }
 
@@ -223,7 +266,7 @@
     addEventListener('online',retry);
     addEventListener('storage',e=>{if (e.key?.startsWith(pendingPrefix)) notify();});
     setInterval(retry,30000);
-    if (queued().length) flush();
+    if (needsSync()) flush();
   }
   function promptForAccess(error) {
     const main = document.getElementById('main') || document.body;
