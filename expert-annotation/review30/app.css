@@ -586,8 +586,20 @@ dialog .err:empty { display: none; }
 .brief-file{margin-top:9px;border-top:1px solid #e6eaec;padding:8px 0 0}.brief-file summary{width:fit-content;color:#225c66;font-weight:650;cursor:pointer}.brief-file>div{padding:5px 0 5px 14px}
 .brief-table{overflow:auto}.brief-table table{border-collapse:collapse;font-size:14px}.brief-table td,.brief-table th{padding:.25em .8em;text-align:left;border:1px solid #dde3e5}.brief-block a,.brief-block .linkish,.reference-links a{color:#145968;text-decoration:underline;overflow-wrap:anywhere}
 .criteria-head{margin:22px 0 12px}.criteria-head p,.no-plate,.plate small{font-size:13px;color:#53656d;line-height:1.55}.criteria-head p{margin:4px 0 7px}
-.review-group{overflow:hidden;margin:0 0 19px}.review-group>h3{padding:15px 19px 7px}.group-evidence{padding:0 18px 12px}.plate{border:1px solid #d6e1e3;border-radius:6px;background:#f5f8f8;padding:9px}.plate-bar{justify-content:space-between;font-size:13px;margin-bottom:7px}.plate-bar select{min-width:0;max-width:100%;font:inherit;padding:4px}.paired-views{display:grid;grid-template-columns:1fr 1fr;gap:7px}.paired-views>div{min-width:0}
-.review-image{display:block;background:#e6eaeb;text-align:center;line-height:0;cursor:zoom-in}.review-image img{width:100%;height:auto;max-height:340px;object-fit:contain}.paired-views img{max-height:248px}.plate figcaption{font-size:12px;text-align:center;margin-top:4px}.plate small{display:block;margin-top:4px;overflow-wrap:anywhere}
+.review-group{overflow:hidden;margin:0 0 19px}.review-group>h3{padding:15px 19px 7px}.group-evidence{padding:0 18px 12px}
+.plate-bar{justify-content:space-between;gap:4px 12px;font-size:13px;line-height:1.5;margin-bottom:8px}.plate-bar span{color:#53656d}
+.plate-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.plate-grid>.plate{min-width:0;display:flex;flex-direction:column;gap:7px;border:1px solid #d6e1e3;border-radius:7px;background:#f5f8f8;padding:10px}
+.plate:only-child{grid-column:1/-1}.plate figcaption{font-size:14px;line-height:1.45;font-weight:600;overflow-wrap:anywhere}
+.plate small{display:block;overflow-wrap:anywhere}.plate .review-image{display:grid;place-items:center;background:#e6eaeb;border-radius:4px;line-height:0;cursor:zoom-in;overflow:hidden}
+.plate>.review-image,.plate>.paired-views{margin-top:auto;width:100%;aspect-ratio:2;max-height:340px}
+.plate .review-image img{display:block;width:100%;height:100%;min-height:0;object-fit:contain}
+.plate .review-image{grid-template: minmax(0,1fr) / minmax(0,1fr)}
+.paired-views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.paired-views>div{min-height:0;display:grid;grid-auto-rows:minmax(0,1fr);gap:4px}
+.plate .paired-views:has(a:nth-child(2)){aspect-ratio:auto;max-height:none}
+.paired-views:has(a:nth-child(2)) a{min-height:0;aspect-ratio:1.65}.paired-views:has(a:nth-child(2)) a:only-child{aspect-ratio:auto}
+@media(max-width:750px){.plate-grid{grid-template-columns:minmax(0,1fr);gap:9px}.plate-grid>.plate{padding:8px}.plate-bar span{font-size:12px}}
 .review-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;padding:13px 19px;border-top:1px solid #e2e7e9;align-items:start}.criterion-id{font:600 12px/1.4 ui-monospace,monospace;color:#506a72}.review-row h4{font-size:15px;margin:2px 0}.criterion-copy p{font-size:14px;line-height:1.55;margin-top:3px}.criterion-copy .half-guide{color:#53656d}
 .review-controls{align-items:flex-start;gap:7px}.quick-mark{margin:0;min-width:0;padding:3px 7px 6px;border:1px solid #d5dddf;border-radius:5px}.quick-mark legend{font-size:12px;color:#3d555e}.grade-choices{gap:7px}.grade-choices label{display:inline-flex;gap:2px;align-items:center;cursor:pointer;font-size:13px}.grade-choices input{accent-color:#20595b;margin:0}.mark-clear{display:block;padding:0;border:0;background:transparent;color:#576b72;cursor:pointer;font-size:11px;margin:3px 0 0 auto}
 @media(max-width:750px){.review-row{grid-template-columns:1fr;gap:7px}.review-page{padding-inline:10px}.answer-switch,.brief-block,.review-row{padding:12px}.group-evidence{padding:0 9px 8px}.review-group>h3{padding:12px 11px 6px}.arm-tabs button{padding:5px 10px}.review-title{align-items:flex-start}}

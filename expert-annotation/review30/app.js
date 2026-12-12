@@ -481,6 +481,57 @@ function nativeCard(task,e,arm,enabled){
   return choiceField(task,'_anchors',key,e.w<0?lang('问题严重程度','Defect severity'):lang('作答达成度','Submission rating'),[0,0.5,1],currentRating(task.task,key),enabled,labels)+(note?'<small>'+esc(note)+'</small>':'');
 }
 
+function panelOptions(bundle, entries) {
+  const panels=new Map();
+  for (const row of entries) for (const indices of Object.values(bundle?.items?.[row.id] || {})) {
+    for (const i of indices) {
+      const plate=bundle.plates[i];
+      if (!plate?.pair && !(plate?.reference?.length && plate?.answer?.length)) continue;
+      const key=plate.pair || JSON.stringify([plate.reference,plate.answer]);
+      if (!panels.has(key)) panels.set(key,{plate,items:new Set(),row});
+      panels.get(key).items.add(row.id);
+    }
+  }
+  return [...panels.values()];
+}
+function groupEvidence(task,arm,entries) {
+  if (!arm) return '';
+  const bundle=task.judge_evidence?.[arm], panels=panelOptions(bundle,entries);
+  if (!panels.length) return '<p class="no-plate">'+(bundle?.gate ? lang('该作答按交付检查直接计分，裁判未使用图像。','The delivery check determined this score without visual evidence.') : lang('这些条目的正式评分记录没有可展示的对照图。','The grading record contains no comparison image for these criteria.'))+'</p>';
+  const sides=lang('左为参考，右为当前作答','Reference on the left, selected submission on the right');
+  function imageLink(file,label) {
+    return '<a class="review-image" target="_blank" rel="noopener" href="'+esc(mediaLink(file))+'">'+mediaImage(file,label)+'</a>';
+  }
+  const cards=panels.map(({plate,items,row})=>{
+    const name=local(plate.title) || (typeof plate.title==='string'?plate.title:plate.code);
+    const title=plate.round ? (local(row.rubric?.expert_copy?.title) || name) :
+      (/^D[A-Z]*\d/i.test(plate.code) && name!==plate.code ? plate.code+' · '+name : name);
+    const images=plate.pair ? imageLink(plate.pair,title+' · '+sides) :
+      '<div class="paired-views">'+[[plate.reference,lang('参考','Reference')],[plate.answer,classify(arm)]].map(([files,label])=>
+        '<div>'+files.map(f=>imageLink(f,title+' · '+label)).join('')+'</div>').join('')+'</div>';
+    return '<figure class="plate" data-view-code="'+esc(plate.code)+'"><figcaption>'+esc(title)+'</figcaption>'+images+
+      '<small>'+lang('对应条目','Criteria')+'　'+esc([...items].join(' · '))+'</small></figure>';
+  });
+  const heading=lang('评分对照图 · '+cards.length+' 组','Grading evidence · '+cards.length);
+  return '<div class="plate-bar"><strong>'+heading+'</strong><span>'+sides+lang(' · 点击放大',' · Click to enlarge')+'</span></div>'+
+    '<div class="plate-grid">'+cards.join('')+'</div>';
+}
+function scoreTabs(task, available, selected) {
+  if (!available.length) return '';
+  const tabs = available.map(arm=>{
+    if (!Number.isFinite(judgeScore(task,arm))) {
+      const review=task.score_details?.[arm]?.revision;
+      const label=review==='review'||review==='legacy-review'||review==='image-review'?lang('待复核','Under review'):lang('待评','Pending');
+      return '<button type="button" data-arm="'+esc(arm)+'" aria-pressed="'+(arm===selected)+'"><span>'+esc(classify(arm))+'</span><span class="judge-points">6.2-Sol · '+label+'</span></button>';
+    }
+    const delivery = task.score_details?.[arm]?.reason === 'empty' || task.judge_evidence?.[arm]?.gate;
+    const judge = delivery ? lang('交付检查','Delivery check') : task.score_details?.[arm] ? '6.2-Sol' : task.delivery_source === 'animal' ? lang('原评分','Original') : lang('6.2-Sol 原评分','6.2-Sol original');
+    return '<button type="button" data-arm="'+esc(arm)+'" aria-pressed="'+(arm===selected)+'">'+
+      '<span>'+esc(classify(arm))+'</span><span class="judge-points">'+judge+' <strong>'+
+      judgeScore(task,arm).toFixed(2)+'</strong> / 100</span></button>';
+  }).join('');
+  return '<h2>'+lang('选择作答','Select a submission')+'</h2><div class="arm-tabs" role="group">'+tabs+'</div>'+modelScore(task,selected);
+}
 // Expert-specific revisions use the existing _notes API. A distinct key per
 // stage, criterion and language leaves original rubrics and answer labels intact.
 const rubricEdits = (() => {
@@ -734,59 +785,6 @@ const rubricEdits = (() => {
   return {heading,row,toolbar,update,openEditor,csv,calculate};
 })();
 
-const evidenceChoice = new Map();
-function panelOptions(bundle, entries) {
-  const choices=new Map();
-  for (const row of entries) for (const [judge,indices] of Object.entries(bundle?.items?.[row.id] || {})) {
-    for (const i of indices) {
-      if (!choices.has(i)) choices.set(i,{i,judges:new Set(),items:new Set()});
-      const option=choices.get(i);
-      option.judges.add(judge);option.items.add(row.id);
-    }
-  }
-  return [...choices.values()];
-}
-function groupEvidence(task,arm,group,entries) {
-  if (!arm) return '';
-  const bundle=task.judge_evidence?.[arm], options=panelOptions(bundle,entries);
-  if (!options.length) return '<p class="no-plate">'+(bundle?.gate ? lang('该作答按交付检查直接计分，裁判未使用图像。','The delivery check determined this score without visual evidence.') : lang('这些条目的正式评分记录没有可展示的对照图。','The grading record contains no comparison image for these criteria.'))+'</p>';
-  const memory=task.task+'/'+arm+'/'+group;
-  const selected=options.find(x=>x.i===evidenceChoice.get(memory)) || options[0];
-  const name=p=>local(p.title) || (typeof p.title==='string'?p.title:p.code);
-  const judges=o=>[...o.judges].map(j=>({sol:'Sol',terra:'Terra',native:lang('裁判','Judge')}[j])).join(' / ');
-  const caption=o=>{
-    const p=bundle.plates[o.i];
-    if(p.round){
-      const entry=entries.find(e=>o.items.has(e.id));
-      return lang('第 '+p.round+' 轮','Round '+p.round)+' · '+(local(entry?.rubric?.expert_copy?.title) || name(p));
-    }
-    return judges(o)+' · '+p.code+' '+name(p);
-  };
-  const plate=bundle.plates[selected.i];
-  function figure(file,label) {
-    return '<figure><a class="review-image" target="_blank" rel="noopener" href="'+esc(mediaLink(file))+'">'+mediaImage(file,label)+'</a><figcaption>'+esc(label)+'</figcaption></figure>';
-  }
-  const img=plate.pair?figure(plate.pair,lang('左为参考，右为当前作答','Reference on the left, selected submission on the right')):
-    '<div class="paired-views">'+[[(plate.reference||[]),lang('参考','Reference')],[(plate.answer||[]),classify(arm)]].map(([files,label])=>'<div>'+files.map(f=>figure(f,label)).join('')+'</div>').join('')+'</div>';
-  const picker=options.length===1?'<span>'+esc(caption(selected))+'</span>':'<select data-evidence-group="'+esc(group)+'" aria-label="'+lang('切换评分对照图','Choose grading evidence')+'">'+options.map(o=>'<option value="'+o.i+'"'+(o===selected?' selected':'')+'>'+esc(caption(o))+'</option>').join('')+'</select>';
-  return '<div class="plate"><div class="plate-bar"><strong>'+lang('评分对照图','Grading evidence')+'</strong>'+picker+'</div>'+img+'<small>'+lang('对应条目','Criteria')+'　'+esc([...selected.items].join(' · '))+'</small></div>';
-}
-function scoreTabs(task, available, selected) {
-  if (!available.length) return '';
-  const tabs = available.map(arm=>{
-    if (!Number.isFinite(judgeScore(task,arm))) {
-      const review=task.score_details?.[arm]?.revision;
-      const label=review==='review'||review==='legacy-review'||review==='image-review'?lang('待复核','Under review'):lang('待评','Pending');
-      return '<button type="button" data-arm="'+esc(arm)+'" aria-pressed="'+(arm===selected)+'"><span>'+esc(classify(arm))+'</span><span class="judge-points">6.2-Sol · '+label+'</span></button>';
-    }
-    const delivery = task.score_details?.[arm]?.reason === 'empty' || task.judge_evidence?.[arm]?.gate;
-    const judge = delivery ? lang('交付检查','Delivery check') : task.score_details?.[arm] ? '6.2-Sol' : task.delivery_source === 'animal' ? lang('原评分','Original') : lang('6.2-Sol 原评分','6.2-Sol original');
-    return '<button type="button" data-arm="'+esc(arm)+'" aria-pressed="'+(arm===selected)+'">'+
-      '<span>'+esc(classify(arm))+'</span><span class="judge-points">'+judge+' <strong>'+
-      judgeScore(task,arm).toFixed(2)+'</strong> / 100</span></button>';
-  }).join('');
-  return '<h2>'+lang('选择作答','Select a submission')+'</h2><div class="arm-tabs" role="group">'+tabs+'</div>'+modelScore(task,selected);
-}
 function renderSheet(task) {
   const sheet=$('sheet');
   if (!sheet)return;
@@ -808,7 +806,7 @@ function renderSheet(task) {
   const sections=groups.filter(([, ,rows])=>rows.length).map(([id,name,rows])=>{
     const caption = id==='penalties' ? '<p class="penalty-guide">'+lang('按问题严重程度选择。0 未出现，0.5 部分出现，1 完全出现。','Rate defect severity. 0 absent, 0.5 partial, 1 full.')+'</p>' : '';
     return '<section class="review-group" data-group="'+esc(id)+'">'+rubricEdits.heading(task,id,name)+caption+
-      (arm?'<div class="group-evidence">'+groupEvidence(task,arm,id,rows)+'</div>':'')+rows.map(ratingRow).join('')+'</section>';
+      (arm?'<div class="group-evidence">'+groupEvidence(task,arm,rows)+'</div>':'')+rows.map(ratingRow).join('')+'</section>';
   }).join('');
   const openFiles=[...sheet.querySelectorAll('details[data-file][open]')].map(el=>el.dataset.file);
   sheet.innerHTML='<header class="review-title"><h1>'+esc(task.title || task.task)+'</h1><span class="seg">'+[['zh','中文'],['en','English']].map(([k,label])=>'<button type="button" data-lang="'+k+'" aria-pressed="'+(k===model.rubricLanguage)+'" class="'+(k===model.rubricLanguage?'on':'')+'">'+label+'</button>').join('')+'</span></header>'+
@@ -849,11 +847,7 @@ function renderSheet(task) {
   };
   sheet.onchange=event=>{
     const el=event.target;
-    if(el.dataset.evidenceGroup){
-      const group=groups.find(([id])=>id===el.dataset.evidenceGroup);
-      evidenceChoice.set(task.task+'/'+arm+'/'+group[0],Number(el.value));
-      el.closest('.group-evidence').innerHTML=groupEvidence(task,arm,group[0],group[2]);
-    }else if(enabled && el.dataset.section)record(el,el.dataset.section,el.dataset.key,Number(el.value));
+    if(enabled && el.dataset.section)record(el,el.dataset.section,el.dataset.key,Number(el.value));
   };
 }
 
