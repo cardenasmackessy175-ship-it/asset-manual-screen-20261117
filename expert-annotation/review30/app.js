@@ -615,14 +615,15 @@ const rubricEdits = (() => {
         stage?.n ? stage.n+' / '+stage.count+lang(' 项　',' rated　')+stage.points.toFixed(2)+lang(' 分',' pts') : '';
     }
     const toggle=bar.querySelector('[data-compare-sol]');
-    if (!score.marked) comparison=null;
     const open=comparison===task.task+'/'+arm;
-    toggle.disabled=!score.marked;
+    toggle.disabled=false;
     toggle.setAttribute('aria-expanded',String(open));
     toggle.textContent=open?lang('收起 Sol 对照','Hide Sol'):lang('展开 6.2 Sol 对照','Compare with 6.2 Sol');
-    toggle.title=score.marked?'':lang('先标注一项，之后只展示已标项','Rate an item to compare that item');
     if (!arm || !task.sol_items?.[arm]) {
-      toggle.textContent=task.score_details?.[arm]?.reason==='empty'?lang('交付检查 · 无逐项分','Delivery check · no item scores'):lang('6.2 Sol 逐项待评','6.2 Sol pending');
+      const detail=task.score_details?.[arm];
+      toggle.textContent=detail?.reason==='empty'?lang('交付检查 · 无逐项分','Delivery check · no item scores'):
+        ['review','legacy-review'].includes(detail?.revision)?lang('6.2 Sol 逐项待复核','6.2 Sol under review'):
+        lang('6.2 Sol 逐项待评','6.2 Sol pending');
       toggle.disabled=true;
     }
     for (const entry of sheet.querySelectorAll('[data-criterion]')) {
@@ -636,9 +637,8 @@ const rubricEdits = (() => {
       const assistant=task.sol_items?.[arm]?.[id];
       const result=assistant?.value;
       target.classList.toggle('different',levels.includes(rated) && Number.isFinite(result) && rated!==result);
-      if(!levels.includes(rated)) target.textContent=lang('本项标注后可查看','Rate this item to reveal its score');
-      else target.textContent=lang('我的评分 ','Mine ')+rated+'　·　6.2 Sol '+
-        (Number.isFinite(result)?String(result):lang('待评','Pending'))+
+      target.textContent=lang('我 ','Mine ')+(levels.includes(rated)?String(rated):lang('未标','Unrated'))+'　·　6.2 Sol '+
+        (Number.isFinite(result)?String(result):assistant?lang('无法判断','Unassessable'):lang('待评','Pending'))+
         (Number.isFinite(assistant?.points)?'  ('+(assistant.points>0?'+':'')+assistant.points.toFixed(2)+lang(' 分',' pts')+')':'');
     }
     toggle.onclick=()=>{
