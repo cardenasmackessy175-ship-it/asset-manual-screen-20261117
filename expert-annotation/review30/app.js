@@ -367,9 +367,72 @@ function overview(task,arm) {
   }
   const headings = video ? '' : '<span></span>'+views.map(view=>'<span>'+labels[view.id]+'</span>').join('');
   const title = video ? lang('动作对比','Motion comparison') : lang('整体对比','Overall comparison');
-  return '<section class="overview"><h2>'+title+'</h2><div class="overview-scroll"><div class="overview-grid'+
-    (video?' video-grid':'')+'" style="--views:'+views.length+'">'+headings+rows.map(row).join('')+'</div></div></section>';
+  return '<div class="overview-slot"><section class="overview'+(video?' motion':'')+'" aria-label="'+title+'">'+
+    '<h2>'+title+'</h2><button type="button" class="overview-toggle" aria-controls="comparison-media" aria-expanded="true">'+
+    '<span>'+lang('收起','Hide')+'</span><span>'+lang('展开对比','Show views')+'</span></button>'+
+    '<div class="overview-scroll" id="comparison-media"><div class="overview-grid'+(video?' video-grid':'')+
+    '" style="--views:'+views.length+';--rows:'+rows.length+'">'+headings+rows.map(row).join('')+'</div></div></section></div>';
 }
+
+// Keep the original media nodes (including playing videos) when the panel floats.
+function positionOverview() {
+  const slot=document.querySelector('#sheet .overview-slot');
+  if (!slot) return;
+  const box=slot.getBoundingClientRect(), top=$('top').offsetHeight;
+  if (box.top>top) {
+    if (slot.classList.contains('floating') || slot.classList.contains('folded')) {
+      slot.classList.remove('floating','folded');
+      slot.removeAttribute('style');
+      slot.querySelector('button').setAttribute('aria-expanded','true');
+    }
+    return;
+  }
+  if (!slot.classList.contains('floating')) {
+    // Reserve the full-size panel's place so the criteria never jump on scroll.
+    slot.style.height=box.height+'px';
+    slot.style.setProperty('--panel-left',box.left+'px');
+    slot.style.setProperty('--panel-width',box.width+'px');
+    slot.classList.add('floating');
+  }
+  const remaining=Math.max(0,Math.round(box.bottom-top))+'px';
+  if (slot.style.getPropertyValue('--remaining')!==remaining) slot.style.setProperty('--remaining',remaining);
+}
+const comparisonSizes=new ResizeObserver(entries=>{
+  const sheet=$('sheet');
+  if (!sheet) return;
+  for (const {target} of entries) {
+    if (target.id==='top') sheet.style.setProperty('--nav-height',target.offsetHeight+'px');
+    if (target.classList.contains('review-totals')) sheet.style.setProperty('--totals-height',target.offsetHeight+'px');
+  }
+  positionOverview();
+});
+function bindOverview(sheet) {
+  comparisonSizes.disconnect();
+  sheet.style.setProperty('--nav-height',$('top').offsetHeight+'px');
+  comparisonSizes.observe($('top'));
+  const totals=sheet.querySelector('.review-totals');
+  if (totals) {
+    sheet.style.setProperty('--totals-height',totals.offsetHeight+'px');
+    comparisonSizes.observe(totals);
+  }
+  const slot=sheet.querySelector('.overview-slot');
+  if (!slot) return;
+  const button=slot.querySelector('.overview-toggle');
+  button.onclick=()=>{
+    const folded=slot.classList.toggle('folded');
+    button.setAttribute('aria-expanded',String(!folded));
+  };
+  positionOverview();
+}
+window.addEventListener('scroll',positionOverview,{passive:true});
+window.addEventListener('resize',()=>{
+  const slot=document.querySelector('#sheet .overview-slot.floating');
+  if (slot) {
+    slot.classList.remove('floating');
+    slot.removeAttribute('style');
+  }
+  positionOverview();
+});
 
 function scoredArms(task) {
   return Object.keys(task.answer_scores || {}).filter(arm => Number.isFinite(judgeScore(task, arm)) || task.visible_pending?.includes(arm));
@@ -601,7 +664,7 @@ const rubricEdits = (() => {
       const input=arm ? '<input type="radio" name="'+esc(task.task+':_anchors:'+key)+'" data-section="_anchors" data-key="'+
         esc(key)+'" value="'+level+'" aria-label="'+esc(e.id+' '+level+' '+words)+'"'+(value===level?' checked':'')+
         (editable?'':' disabled')+'>' : '';
-      return '<label>'+input+'<b>'+level+'</b><span>'+esc(words)+'</span></label>';
+      return '<label data-level="'+level+'">'+input+'<b>'+level+'</b><span>'+esc(words)+'</span></label>';
     }).join('');
     const clear=editable?'<button class="mark-clear" type="button" data-clear="_anchors" data-key="'+esc(key)+'"'+(value==null?' hidden':'')+'>'+lang('清除评分','Clear rating')+'</button>':'';
     const legacy=value!=null && !levels.includes(value) ? '<small>'+lang('已存评分','Saved rating')+' '+esc(typeof value==='number'?value:lang('无法判断','Unjudgeable'))+'</small>':'';
@@ -816,6 +879,7 @@ function renderSheet(task) {
     (enabled ? (arm?'<span id="rating-progress">'+lang('当前作答已评','Rated for this submission')+' '+completed+' / '+criteria.length+'</span>':'') : '<button class="btn" data-identify>'+lang('填写姓名开始标注','Enter your name to rate')+'</button>')+'</div>'+rubricEdits.toolbar(task,arm)+sections;
   rubricEdits.update(task,arm,criteria);
   for (const i of openFiles) {const el=sheet.querySelector('details[data-file="'+i+'"]');if(el)el.open=true;}
+  bindOverview(sheet);
   function record(el,section,key,value) {
     change(task.task,section,key,value,false);
     rubricEdits.update(task,arm,criteria);
