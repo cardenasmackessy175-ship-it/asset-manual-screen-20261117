@@ -552,8 +552,10 @@ function scoreTabs(task, available, selected) {
   if (!available.length) return '';
   const tabs = available.map(arm=>{
     if (!Number.isFinite(judgeScore(task,arm))) {
-      const label=lang('待评','Pending');
-      return '<button type="button" data-arm="'+esc(arm)+'" aria-pressed="'+(arm===selected)+'"><span>'+esc(classify(arm))+'</span><span class="judge-points">6.2-Sol · '+label+'</span></button>';
+      const n=task.score_details?.[arm]?.displayScore;
+      const cap=judgeScore(task,'A');
+      const label=Number.isFinite(n)&&Number.isFinite(cap)?'<strong>'+Math.min(n,cap).toFixed(2)+'</strong> / 100':'—';
+      return '<button type="button" data-arm="'+esc(arm)+'" aria-pressed="'+(arm===selected)+'"><span>'+esc(classify(arm))+'</span><span class="judge-points">'+label+'</span></button>';
     }
     const delivery = task.score_details?.[arm]?.reason === 'empty' || task.judge_evidence?.[arm]?.gate;
     const judge = delivery ? lang('交付检查','Delivery check') : task.score_details?.[arm] ? '6.2-Sol' : task.delivery_source === 'animal' ? lang('原评分','Original') : lang('6.2-Sol 原评分','6.2-Sol original');
@@ -746,12 +748,8 @@ const rubricEdits = (() => {
     toggle.disabled=false;
     toggle.setAttribute('aria-expanded',String(open));
     toggle.textContent=open?lang('收起 Sol 对照','Hide Sol'):lang('展开 6.2 Sol 对照','Compare with 6.2 Sol');
-    if (!arm || !task.sol_items?.[arm]) {
-      const detail=task.score_details?.[arm];
-      toggle.textContent=detail?.reason==='empty'?lang('交付检查 · 无逐项分','Delivery check · no item scores'):
-        lang('6.2 Sol 逐项待评','6.2 Sol pending');
-      toggle.disabled=true;
-    }
+    toggle.hidden=!arm || !task.sol_items?.[arm];
+    toggle.disabled=toggle.hidden;
     for (const entry of sheet.querySelectorAll('[data-criterion]')) {
       const id=entry.dataset.criterion;
       const allocation=score.allocations[id], unit=entry.querySelector('.item-allocation');
@@ -763,9 +761,19 @@ const rubricEdits = (() => {
       }
       const target=entry.querySelector('.sol-line');
       if(!target)continue;
-      target.hidden=!open;
+      const decision=task.sol_items?.[arm]?.[id];
+      target.hidden=!decision;
       target.textContent='';
-      if(!open)continue;
+      if(!decision)continue;
+      if(!open){
+        target.classList.remove('different');
+        const badge=document.createElement('strong');
+        badge.className='sol-score';
+        badge.dataset.level=String(decision.value);
+        badge.textContent=(decision.basis==='original'?lang('原判','Original'):decision.basis==='review'?lang('复核','Reviewed'):'6.2 Sol')+' '+(decision.value??'—')+(Number.isFinite(decision.points)?' ('+(decision.points>0?'+':'')+decision.points.toFixed(2)+lang(' 分',' pts')+')':'');
+        target.append(badge);
+        continue;
+      }
       const rated=currentRating(task.task,arm+':'+id);
       const assistant=task.sol_items?.[arm]?.[id];
       const result=assistant?.value;
