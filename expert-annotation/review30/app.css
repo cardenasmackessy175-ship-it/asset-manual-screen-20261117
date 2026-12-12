@@ -675,3 +675,24 @@ dialog .err:empty { display: none; }
  .rubric-dialog form{padding:16px}.rubric-dialog footer{gap:5px}
 }
 
+@media(max-width:540px){
+ .review-totals{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:3px 7px}
+ .review-totals .live-title{grid-row:1;grid-column:1;overflow-wrap:anywhere}
+ .review-totals [data-expert-total]{grid-row:1;grid-column:2;justify-self:end;text-align:right;font-size:13px}
+ .review-totals .total-meta{grid-row:2;grid-column:1/-1;align-self:center;max-width:calc(100% - 130px);text-wrap:balance;line-height:1.4}
+ .review-totals .compare-sol{grid-row:2;grid-column:1/-1;justify-self:end;max-width:128px;white-space:normal;text-align:center;line-height:1.4}
+}
+@media(max-width:365px){
+ .review-totals{padding:6px 8px}
+ .review-totals .total-meta{font-size:10.5px;max-width:calc(100% - 115px)}
+ .review-totals .compare-sol{font-size:11px;max-width:112px;padding:3px 5px}
+}
+
+.review-page .scoring-help{margin:-5px 0 12px;font-size:13px;line-height:1.6;color:#49636a}
+.review-page .stage-unit,.review-page .item-allocation,.review-page .weight-caption{font-size:12px;line-height:1.5;color:#485f67;font-variant-numeric:tabular-nums}
+.review-page .weight-caption{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.review-page .item-allocation{color:#1e6563}
+.review-page [data-group=penalties] .item-allocation{color:#8d4928}
+.stage-unit:empty,.review-page .item-allocation[hidden]{display:none}
+@media(max-width:640px){.review-page .stage-unit:not(:empty){flex-basis:100%;order:4}.stage-entry .criterion-meta{gap:5px 7px}.review-page .item-allocation{font-size:11px}}
+

@@ -550,6 +550,7 @@ const rubricEdits = (() => {
     const weight=stage?.weight>0 ? '<span class="stage-weight">'+num(stage.weight)+lang(' 分',' pts')+'</span>' : '';
     return '<div class="stage-line"><h3 tabindex="-1">'+esc(actual)+'</h3>'+weight+
       (stage ? editButton('stage',gid,adjusted) : '')+
+      '<span class="stage-unit" data-stage-unit="'+esc(gid)+'"></span>'+
       '<span data-stage-total="'+esc(gid)+'"></span></div>';
   }
   function row(task,e,arm,enabled) {
@@ -568,7 +569,9 @@ const rubricEdits = (() => {
     const legacy=value!=null && !levels.includes(value) ? '<small>'+lang('已存评分','Saved rating')+' '+esc(typeof value==='number'?value:lang('无法判断','Unjudgeable'))+'</small>':'';
     const extra=model.state._arm_notes?.[task.task]?.[key];
     return '<article class="review-row stage-entry" data-criterion="'+esc(e.id)+'"><div class="criterion-copy">'+
-      '<div class="criterion-meta"><span class="criterion-id">'+esc(e.id)+'</span>'+weightSelect(task,e,enabled)+
+      '<div class="criterion-meta"><span class="criterion-id">'+esc(e.id)+'</span><label class="weight-caption">'+
+      (e.w<0?lang('扣分权重','Penalty weight'):lang('相对权重','Relative weight'))+
+      weightSelect(task,e,enabled)+'</label><span class="item-allocation" hidden></span>'+
       '<h4>'+esc(rule.title)+'</h4>'+editButton('item',e.id,changed)+'</div>'+
       (rule.guide && rule.guide!==rule.title ? '<p class="entry-instruction">'+esc(rule.guide)+'</p>' : '')+
       (e.min?condition(lang('专家补充条件','Expert condition'),e.min):'')+(e.pass?condition(lang('专家补充说明','Expert note'),e.pass):'')+
@@ -579,49 +582,69 @@ const rubricEdits = (() => {
   function toolbar(task,arm) {
     const id=task.task+'/'+arm;
     if (comparison!==id) comparison=null;
-    return '<div class="review-totals"><span class="live-title">'+esc(arm?classify(arm):lang('当前题目','Task'))+'</span>'+
+    return '<p class="scoring-help">'+lang(
+      '正项默认均分阶段分值。权重 10 表示相对比重，单项满分由阶段分值和各项权重共同决定。未标完时，按各阶段已评项暂计，再减去独立扣分。',
+      'Each stage is split equally by default. A weight of 10 indicates relative importance. Stage points and item weights determine the available credit. Estimates use rated items in each stage, less independent deductions.')+
+      '</p><div class="review-totals"><span class="live-title">'+esc(arm?classify(arm):lang('当前题目','Task'))+'</span>'+
       '<output data-expert-total aria-live="polite"></output>'+
       '<span class="total-meta"></span>'+
       '<button type="button" class="compare-sol" aria-expanded="false" data-compare-sol></button></div>';
   }
   function calculate(task,arm,entries) {
     let penalty=0,marked=0;
-    const stages={};
+    const stages={}, allocations={};
     for (const e of entries) {
       const value=arm?currentRating(task.task,arm+':'+e.id):null;
-      const override=model.state._weights?.[task.task]?.[e.id];
+      const chosen=model.state._weights?.[task.task]?.[e.id];
+      const override=[3,7,10].includes(chosen)?chosen:null;
       const group=e.rubric?.budget_group;
       if (e.w<0) {
+        const weight=[override,task.penalty_weights?.[arm]?.[e.id],e.rubric?.penaltyWeight,Math.abs(e.w)]
+          .find(w=>Number.isFinite(w) && w>=0 && w<=100) ?? 0;
+        allocations[e.id]={penalty:weight};
         if (!levels.includes(value)) continue;
         marked++;
-        const weight=override ?? task.penalty_weights?.[arm]?.[e.id] ?? e.rubric?.penaltyWeight ?? Math.abs(e.w);
-        penalty+=value*Math.abs(weight);
+        penalty+=value*weight;
         continue;
       }
-      const s=stages[group] ||= {sum:0,den:0,n:0,count:0,points:0,weight:task.groups[group]?.weight || 0};
+      const weight=task.groups[group]?.weight;
+      const s=stages[group] ||= {sum:0,den:0,n:0,count:0,points:0,all:0,custom:false,
+        weight:Number.isFinite(weight) && weight>0 && weight<=100 ? weight : 0};
       s.count++;
-      if (!levels.includes(value)) continue;
-      marked++;
       // The published stage rubric averages criteria equally. An expert's
       // explicit change adjusts just that item's influence relative to its default.
-      const ratio=override==null?1:override/(Math.abs(e.rubric?.weight ?? e.w)||1);
+      const baseline=Math.abs(e.rubric?.weight ?? e.w);
+      const relative=override==null?1:override/baseline;
+      const ratio=Number.isFinite(relative) && relative>0 && relative<1e100 ? relative : 1;
+      s.all+=ratio;
+      if (override!=null && override!==baseline) s.custom=true;
+      allocations[e.id]={group,ratio};
+      if (!levels.includes(value)) continue;
+      marked++;
       s.n++;s.sum+=value*ratio;s.den+=ratio;
-      s.points=s.weight*s.sum/s.den;
+      s.points=s.den>0?s.weight*(s.sum/s.den):0;
     }
     const positive=Object.values(stages).reduce((sum,s)=>sum+s.points,0);
-    return {stages,positive,penalty,marked,count:entries.length,total:Math.max(0,Math.min(100,positive-penalty))};
+    return {stages,allocations,positive,penalty,marked,count:entries.length,total:Math.max(0,Math.min(100,positive-penalty))};
   }
   function update(task,arm,criteria) {
     const sheet=$('sheet'),bar=sheet?.querySelector('.review-totals');
     if (!bar)return;
     const score=calculate(task,arm,criteria), complete=score.marked===score.count && score.count>0;
-    const short=lang('暂得','Provisional'), full=lang('专家总分','Expert score');
+    const short=lang('按已评项暂计','Estimate from rated items'), full=lang('专家总分','Expert score');
     const output=bar.querySelector('[data-expert-total]');
     output.textContent=(complete?full:short)+' '+(score.marked?score.total.toFixed(2):'—')+' / 100';
     const meta=bar.querySelector('.total-meta');
     meta.textContent=lang('已评 ','Rated ')+score.marked+' / '+score.count+
       (score.marked ? lang('　正项 ','　Earned ')+score.positive.toFixed(2)+lang('　扣分 ','　Deductions ')+score.penalty.toFixed(2) : '');
     meta.title=lang('各阶段按已评条目均值乘阶段分值，未评阶段暂不计。修改权重后按相对原权重加权。','Stage points use the average of rated items. Custom weights adjust each item relative to its original weight.');
+    for (const slot of sheet.querySelectorAll('[data-stage-unit]')) {
+      const stage=score.stages[slot.dataset.stageUnit];
+      if(!stage?.count)continue;
+      const points=(stage.weight/stage.count).toFixed(2);
+      slot.textContent=lang(stage.count+' 项 · 全标时默认每项满档 '+points+' 分',stage.count+' items · '+points+' pts each at full credit by default')+
+        (stage.custom?lang(' · 已调整权重',' · Custom weights'):'');
+    }
     for (const slot of sheet.querySelectorAll('[data-stage-total]')) {
       const sid=slot.dataset.stageTotal;
       const stage=score.stages[sid];
@@ -642,6 +665,13 @@ const rubricEdits = (() => {
     }
     for (const entry of sheet.querySelectorAll('[data-criterion]')) {
       const id=entry.dataset.criterion;
+      const allocation=score.allocations[id], unit=entry.querySelector('.item-allocation');
+      if(unit&&allocation){
+        const stage=score.stages[allocation.group];
+        unit.hidden=!stage?.custom && allocation.penalty==null;
+        if(allocation.penalty!=null)unit.textContent=lang('满档扣 ','Full deduction ')+allocation.penalty.toFixed(2)+lang(' 分',' pts');
+        else if(stage?.custom && stage.all>0)unit.textContent=lang('全标满档 ','At full credit ')+(stage.weight*allocation.ratio/stage.all).toFixed(2)+lang(' 分',' pts');
+      }
       const target=entry.querySelector('.sol-line');
       if(!target)continue;
       target.hidden=!open;
@@ -797,7 +827,7 @@ function renderSheet(task) {
   sheet.innerHTML='<header class="review-title"><h1>'+esc(task.title || task.task)+'</h1><span class="seg">'+[['zh','中文'],['en','English']].map(([k,label])=>'<button type="button" data-lang="'+k+'" aria-pressed="'+(k===model.rubricLanguage)+'" class="'+(k===model.rubricLanguage?'on':'')+'">'+label+'</button>').join('')+'</span></header>'+
     '<section class="answer-switch">'+scoreTabs(task,available,arm)+'<div class="review-links"><a class="review-jump" href="#/t/'+encodeURIComponent(task.task)+'/rubrics">'+lang('查看逐项评分细则 ↓','View scoring criteria ↓')+'</a>'+penaltyJump+'</div></section>'+
     renderBrief(task)+overview(task,arm)+'<div class="criteria-head"><h2 id="criteria-heading">'+lang('逐项评分细则','Individual rubrics')+'</h2><p>'+
-    lang('0 未达到，0.5 部分达到，1 完全达到。点击编号旁的数字可调整权重，各作答共用。','0 unmet, 0.5 partly met, 1 fully met. Select the number beside an ID to change its weight across submissions.')+'</p>'+
+    lang('0 未达到，0.5 部分达到，1 完全达到。各作答共用条目权重。','0 unmet, 0.5 partly met, 1 fully met. Select the number beside an ID to change its weight across submissions.')+'</p>'+
     (enabled ? (arm?'<span id="rating-progress">'+lang('当前作答已评','Rated for this submission')+' '+completed+' / '+criteria.length+'</span>':'') : '<button class="btn" data-identify>'+lang('填写姓名开始标注','Enter your name to rate')+'</button>')+'</div>'+rubricEdits.toolbar(task,arm)+sections;
   rubricEdits.update(task,arm,criteria);
   for (const i of openFiles) {const el=sheet.querySelector('details[data-file="'+i+'"]');if(el)el.open=true;}
