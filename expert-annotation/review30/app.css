@@ -600,4 +600,4 @@ dialog .err:empty { display: none; }
   .review-group,.review-group>h3,#criteria-heading{scroll-margin-top:88px}
 }
 
-.access-form{margin:12vh auto;max-width:34rem;padding:24px}.access-form input{font:inherit;padding:.45rem;max-width:100%}
+.access-form{margin:12vh auto;max-width:34rem;padding:24px}.access-form input{font:inherit;padding:.45rem;max-width:100%}.review-page .score-note{flex-basis:100%;color:#455e66;font-size:12px;overflow-wrap:anywhere;margin-top:-6px}

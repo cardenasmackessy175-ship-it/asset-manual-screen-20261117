@@ -341,12 +341,36 @@ function scoredArms(task) {
 }
 
 function modelScore(task, arm) {
-  const labels = {sol: 'Sol 主裁', terra: 'Terra 补充裁判', score: '评分'};
   const values = task.answer_scores?.[arm];
   if (!values) return '';
-  return `<div class="answer-score" data-score-for="${esc(arm)}">${Object.entries(values).map(([judge, value]) =>
-    `<span>${lang(labels[judge], {sol:'Sol',terra:'Terra',score:'Score'}[judge])} <strong>${value.toFixed(2)} / 100</strong></span>`).join('')}</div>`;
+  const info = task.score_details?.[arm];
+  const card = content => '<div class="answer-score" data-score-for="'+esc(arm)+'">'+content+'</div>';
+  if (info?.revision === 'legacy-review') {
+    return card('<span>'+lang('原评分待复核 · 等待 v3.1 重评','Original under review · awaiting v3.1')+'</span>');
+  }
+  if (info && info.revision !== 'v3.1') {
+    return card('<span>'+lang('v3.1 重评','v3.1 regrade')+' · <strong>'+
+      (info.revision === 'review' ? lang('待复核','Under review') : lang('等待有效评分','Pending'))+'</strong></span>');
+  }
+  const score = Object.entries(values).map(([judge, value]) => {
+    let label = {sol:lang('Sol 主裁','Sol'),terra:lang('Terra 补充裁判','Terra'),score:lang('评分','Score')}[judge];
+    if (info) {
+      if (Number(value.toFixed(2)) >= 50) return lang('待复核','Under review');
+      label = (info.reason === 'empty' ? lang('交付检查','Delivery check') : 'Sol')+' · '+lang('v3.1 重评','v3.1 regrade');
+    }
+    return '<span>'+esc(label)+' <strong>'+value.toFixed(2)+' / 100</strong></span>';
+  }).join('');
+  const notes = [];
+  if (info?.reason === 'empty') notes.push(lang('提交目录中没有可评工程或展示文件。','No assessable project or presentation was delivered.'));
+  if (info?.reason === 'hurdle') notes.push(lang('触发一票否决项。','A mandatory requirement failed.'));
+  if (info?.repaired) notes.push(lang('原版缺判，已按原条件补判','Missing original penalty rulings completed'));
+  if (Number.isFinite(info?.debit)) {
+    const items = Object.entries(info.penalties).map(([key,value]) => key+' −'+value.toFixed(2)).join(' · ');
+    notes.push(lang('已计入独立扣分 ','Includes independent deductions of ')+info.debit.toFixed(2)+lang(' 分',' pts')+(items?'  ('+items+')':''));
+  }
+  return card(score+(notes.length?'<span class="score-note">'+esc(notes.join(' · '))+'</span>':''));
 }
+
 
 
 function condition(label, value) {
