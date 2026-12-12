@@ -372,7 +372,7 @@ function overview(task,arm) {
 }
 
 function scoredArms(task) {
-  return Object.keys(task.answer_scores || {}).filter(arm => Number.isFinite(judgeScore(task, arm)));
+  return Object.keys(task.answer_scores || {}).filter(arm => Number.isFinite(judgeScore(task, arm)) || task.visible_pending?.includes(arm));
 }
 
 function judgeScore(task, arm) {
@@ -480,6 +480,229 @@ function nativeCard(task,e,arm,enabled){
   return choiceField(task,'_anchors',key,e.w<0?lang('问题严重程度','Defect severity'):lang('作答达成度','Submission rating'),[0,0.5,1],currentRating(task.task,key),enabled,labels)+(note?'<small>'+esc(note)+'</small>':'');
 }
 
+// Expert-specific revisions use the existing _notes API. A distinct key per
+// stage, criterion and language leaves original rubrics and answer labels intact.
+const rubricEdits = (() => {
+  const levels = [0,0.5,1];
+  let comparison = null;
+  const localize = (value, language) => typeof value === 'string' ? value :
+    value?.[language] ?? value?.zh ?? value?.en ?? '';
+  const ref = (task,kind,id,language) => [task.task,kind,id,language].join('/');
+  function keyFor(task,kind,id,language) {
+    let hash = 2166136261;
+    const identity = ref(task,kind,id,language);
+    for (const c of 'expert-text/v1/'+identity) hash = Math.imul(hash ^ c.charCodeAt(0),16777619);
+    const prefix = 'N-'+(hash>>>0).toString(16).padStart(8,'0');
+    const notes = model.state._notes?.[task.task] || {};
+    for (let n=0;n<128;n++) {
+      const key = n ? 'N-'+((hash+n)>>>0).toString(16).padStart(8,'0') : prefix;
+      if (!notes[key]) return {key};
+      try {
+        const note = JSON.parse(notes[key]);
+        if (note.type==='expert-text/v1' && note.identity===identity) return {key,fields:note.fields};
+      } catch {}
+    }
+    throw Error('Unable to reserve a rubric text field');
+  }
+  function content(task,kind,id,language=model.rubricLanguage,base=false) {
+    const translate = v => localize(v,language);
+    const note=base ? undefined : keyFor(task,kind,id,language).fields;
+    if (kind==='stage') {
+      const original = task.groups[id] || {};
+      return {title:note?.title || translate(original.title) || id};
+    }
+    const e=entries(task).find(x=>x.id===id);
+    if (!e) return {};
+    const spec=e.rubric || {}, copy=spec.expert_copy || {};
+    const old=model.state._rubrics?.[task.task]?.[id];
+    const original={
+      title:(language==='zh' && old?.desc) || translate(copy.title) || translate(spec.title) || e.desc || id,
+      guide:translate(copy.guide) || translate(spec.description),
+      '0':translate(spec.anchors?.['0']),
+      '0.5':translate(spec.anchors?.['0.5']) || translate(copy.half),
+      '1':translate(spec.anchors?.['1'])
+    };
+    return {...original,...note};
+  }
+  const editButton=(kind,id,changed)=>'<button type="button" class="text-edit'+(changed?' edited':'')+'" '+
+    'data-rubric-kind="'+kind+'" data-rubric-id="'+esc(id)+'" aria-label="'+
+    esc(lang(kind==='stage'?'编辑阶段名':'编辑子项与评分标准',kind==='stage'?'Edit stage name':'Edit criterion and scoring criteria')+' '+id)+'">'+
+    (changed?lang('已编辑','Edited'):lang('编辑','Edit'))+'</button>';
+  function heading(task,id,name) {
+    const gid=id==='penalties'?'PENALTY':id;
+    const stage=task.groups[gid];
+    const actual=stage ? content(task,'stage',gid).title : name;
+    const adjusted=keyFor(task,'stage',gid,model.rubricLanguage).fields;
+    const weight=stage?.weight>0 ? '<span class="stage-weight">'+num(stage.weight)+lang(' 分',' pts')+'</span>' : '';
+    return '<div class="stage-line"><h3 tabindex="-1">'+esc(actual)+'</h3>'+weight+
+      (stage ? editButton('stage',gid,adjusted) : '')+
+      '<span data-stage-total="'+esc(gid)+'"></span></div>';
+  }
+  function row(task,e,arm,enabled) {
+    const rule=content(task,'item',e.id);
+    const changed=keyFor(task,'item',e.id,model.rubricLanguage).fields;
+    const key=arm+':'+e.id, value=arm?currentRating(task.task,key):null;
+    const editable=arm && enabled;
+    const choices=levels.map(level=>{
+      const words=rule[String(level)] || lang('本档标准待补充','Description pending');
+      const input=arm ? '<input type="radio" name="'+esc(task.task+':_anchors:'+key)+'" data-section="_anchors" data-key="'+
+        esc(key)+'" value="'+level+'" aria-label="'+esc(e.id+' '+level+' '+words)+'"'+(value===level?' checked':'')+
+        (editable?'':' disabled')+'>' : '';
+      return '<label>'+input+'<b>'+level+'</b><span>'+esc(words)+'</span></label>';
+    }).join('');
+    const clear=editable?'<button class="mark-clear" type="button" data-clear="_anchors" data-key="'+esc(key)+'"'+(value==null?' hidden':'')+'>'+lang('清除评分','Clear rating')+'</button>':'';
+    const legacy=value!=null && !levels.includes(value) ? '<small>'+lang('已存评分','Saved rating')+' '+esc(typeof value==='number'?value:lang('无法判断','Unjudgeable'))+'</small>':'';
+    const extra=model.state._arm_notes?.[task.task]?.[key];
+    return '<article class="review-row stage-entry" data-criterion="'+esc(e.id)+'"><div class="criterion-copy">'+
+      '<div class="criterion-meta"><span class="criterion-id">'+esc(e.id)+'</span>'+weightSelect(task,e,enabled)+
+      '<h4>'+esc(rule.title)+'</h4>'+editButton('item',e.id,changed)+'</div>'+
+      (rule.guide && rule.guide!==rule.title ? '<p class="entry-instruction">'+esc(rule.guide)+'</p>' : '')+
+      (e.min?condition(lang('专家补充条件','Expert condition'),e.min):'')+(e.pass?condition(lang('专家补充说明','Expert note'),e.pass):'')+
+      '</div><fieldset class="quick-mark level-list"><legend>'+esc(rule.title)+'</legend><div class="level-choices">'+choices+'</div>'+
+      legacy+clear+'</fieldset>'+(extra?'<small>'+esc(extra)+'</small>':'')+
+      '<output class="sol-line" hidden></output></article>';
+  }
+  function toolbar(task,arm) {
+    const id=task.task+'/'+arm;
+    if (comparison!==id) comparison=null;
+    return '<div class="review-totals"><span class="live-title">'+esc(arm?classify(arm):lang('当前题目','Task'))+'</span>'+
+      '<output data-expert-total aria-live="polite"></output>'+
+      '<span class="total-meta"></span>'+
+      '<button type="button" class="compare-sol" aria-expanded="false" data-compare-sol></button></div>';
+  }
+  function calculate(task,arm,entries) {
+    let penalty=0,marked=0;
+    const stages={};
+    for (const e of entries) {
+      const value=arm?currentRating(task.task,arm+':'+e.id):null;
+      const override=model.state._weights?.[task.task]?.[e.id];
+      const group=e.rubric?.budget_group;
+      if (e.w<0) {
+        if (!levels.includes(value)) continue;
+        marked++;
+        const weight=override ?? task.penalty_weights?.[arm]?.[e.id] ?? e.rubric?.penaltyWeight ?? Math.abs(e.w);
+        penalty+=value*Math.abs(weight);
+        continue;
+      }
+      const s=stages[group] ||= {sum:0,den:0,n:0,count:0,points:0,weight:task.groups[group]?.weight || 0};
+      s.count++;
+      if (!levels.includes(value)) continue;
+      marked++;
+      // The published stage rubric averages criteria equally. An expert's
+      // explicit change adjusts just that item's influence relative to its default.
+      const ratio=override==null?1:override/(Math.abs(e.rubric?.weight ?? e.w)||1);
+      s.n++;s.sum+=value*ratio;s.den+=ratio;
+      s.points=s.weight*s.sum/s.den;
+    }
+    const positive=Object.values(stages).reduce((sum,s)=>sum+s.points,0);
+    return {stages,positive,penalty,marked,count:entries.length,total:Math.max(0,Math.min(100,positive-penalty))};
+  }
+  function update(task,arm,criteria) {
+    const sheet=$('sheet'),bar=sheet?.querySelector('.review-totals');
+    if (!bar)return;
+    const score=calculate(task,arm,criteria), complete=score.marked===score.count && score.count>0;
+    const short=lang('暂得','Provisional'), full=lang('专家总分','Expert score');
+    const output=bar.querySelector('[data-expert-total]');
+    output.textContent=(complete?full:short)+' '+(score.marked?score.total.toFixed(2):'—')+' / 100';
+    const meta=bar.querySelector('.total-meta');
+    meta.textContent=lang('已评 ','Rated ')+score.marked+' / '+score.count+
+      (score.marked ? lang('　正项 ','　Earned ')+score.positive.toFixed(2)+lang('　扣分 ','　Deductions ')+score.penalty.toFixed(2) : '');
+    meta.title=lang('各阶段按已评条目均值乘阶段分值，未评阶段暂不计。修改权重后按相对原权重加权。','Stage points use the average of rated items. Custom weights adjust each item relative to its original weight.');
+    for (const slot of sheet.querySelectorAll('[data-stage-total]')) {
+      const sid=slot.dataset.stageTotal;
+      const stage=score.stages[sid];
+      slot.textContent=sid==='PENALTY'? (score.penalty?'−'+score.penalty.toFixed(2):'') :
+        stage?.n ? stage.n+' / '+stage.count+lang(' 项　',' rated　')+stage.points.toFixed(2)+lang(' 分',' pts') : '';
+    }
+    const toggle=bar.querySelector('[data-compare-sol]');
+    if (!score.marked) comparison=null;
+    const open=comparison===task.task+'/'+arm;
+    toggle.disabled=!score.marked;
+    toggle.setAttribute('aria-expanded',String(open));
+    toggle.textContent=open?lang('收起 Sol 对照','Hide Sol'):lang('展开 6.2 Sol 对照','Compare with 6.2 Sol');
+    toggle.title=score.marked?'':lang('先标注一项，之后只展示已标项','Rate an item to compare that item');
+    if (!arm || !task.sol_items?.[arm]) {
+      toggle.textContent=task.score_details?.[arm]?.reason==='empty'?lang('交付检查 · 无逐项分','Delivery check · no item scores'):lang('6.2 Sol 逐项待评','6.2 Sol pending');
+      toggle.disabled=true;
+    }
+    for (const entry of sheet.querySelectorAll('[data-criterion]')) {
+      const id=entry.dataset.criterion;
+      const target=entry.querySelector('.sol-line');
+      if(!target)continue;
+      target.hidden=!open;
+      target.textContent='';
+      if(!open)continue;
+      const rated=currentRating(task.task,arm+':'+id);
+      const assistant=task.sol_items?.[arm]?.[id];
+      const result=assistant?.value;
+      target.classList.toggle('different',levels.includes(rated) && Number.isFinite(result) && rated!==result);
+      if(!levels.includes(rated)) target.textContent=lang('本项标注后可查看','Rate this item to reveal its score');
+      else target.textContent=lang('我的评分 ','Mine ')+rated+'　·　6.2 Sol '+
+        (Number.isFinite(result)?String(result):lang('待评','Pending'))+
+        (Number.isFinite(assistant?.points)?'  ('+(assistant.points>0?'+':'')+assistant.points.toFixed(2)+lang(' 分',' pts')+')':'');
+    }
+    toggle.onclick=()=>{
+      comparison=open?null:task.task+'/'+arm;
+      update(task,arm,criteria);
+    };
+  }
+  function openEditor(task,button) {
+    if (!model.expert || !model.loaded) { askName();return; }
+    const kind=button.dataset.rubricKind, id=button.dataset.rubricId, language=model.rubricLanguage;
+    const note=keyFor(task,kind,id,language);
+    const values=content(task,kind,id,language);
+    const original=content(task,kind,id,language,true);
+    const fields=kind==='stage' ? [['title',lang('阶段名称','Stage name')]] : [
+      ['title',lang('子项名称','Criterion name')],['guide',lang('评分说明','Scoring instructions')],
+      ...levels.map(v=>[String(v),lang(v+' 档标准',v+' criterion')])];
+    const d=document.createElement('dialog');
+    d.className='rubric-dialog';
+    d.setAttribute('aria-labelledby','rubric-dialog-title');
+    d.innerHTML='<form><h2 id="rubric-dialog-title">'+lang('编辑','Edit')+' · '+esc(id)+'</h2>'+
+      fields.map(([k,label])=>'<label>'+esc(label)+'<textarea name="'+k+'" rows="'+(k==='title'?1:3)+'"'+
+        (k==='guide'?'':' required')+' maxlength="4000">'+esc(values[k] || '')+'</textarea></label>').join('')+
+      '<div class="dialog-error" role="alert"></div><footer><button type="button" data-default>'+lang('恢复原文','Restore original')+'</button>'+
+      '<button type="button" data-cancel>'+lang('取消','Cancel')+'</button><button type="submit" class="btn primary">'+lang('保存','Save')+'</button></footer></form>';
+    document.body.append(d);
+    d.addEventListener('close',()=>d.remove(),{once:true});
+    const form=d.querySelector('form');
+    d.querySelector('[data-cancel]').onclick=()=>d.close();
+    d.querySelector('[data-default]').onclick=()=>{
+      for(const [k] of fields)form.elements.namedItem(k).value=original[k]||'';
+    };
+    form.onsubmit=event=>{
+      event.preventDefault();
+      const failure=d.querySelector('.dialog-error');
+      const changes={};
+      for (const [k,label] of fields) {
+        const value=form.elements.namedItem(k).value.trim();
+        if(!value && k!=='guide'){failure.textContent=lang('请填写','Please enter ')+label;return;}
+        if(value!==(original[k]||''))changes[k]=value;
+      }
+      const saved=Object.keys(changes).length?JSON.stringify({type:'expert-text/v1',identity:ref(task,kind,id,language),fields:changes}):'';
+      if (saved.length>10000) {failure.textContent=lang('内容过长，请缩短后再保存。','Please shorten this text before saving.');return;}
+      const y=button.getBoundingClientRect().top;
+      change(task.task,'_notes',note.key,saved,false);
+      if (model.state._notes?.[task.task]?.[note.key]!==saved) {
+        failure.textContent=lang('未保存，请检查本机存储空间。','Unable to save. Check the browser storage.');return;
+      }
+      d.close();
+      renderSheet(task);
+      const next=[...$('sheet').querySelectorAll('[data-rubric-kind]')].find(b=>b.dataset.rubricKind===kind && b.dataset.rubricId===id);
+      if(next){next.focus({preventScroll:true});window.scrollBy(0,next.getBoundingClientRect().top-y);}
+    };
+    d.showModal();form.elements.namedItem('title').focus();
+  }
+  function csv(task,entry) {
+    const gid=entry.rubric?.budget_group || '';
+    return ['zh','en'].flatMap(language=>{
+      const item=content(task,'item',entry.id,language);
+      return [content(task,'stage',gid,language).title,item.title,item.guide,item['0'],item['0.5'],item['1']];
+    });
+  }
+  return {heading,row,toolbar,update,openEditor,csv,calculate};
+})();
+
 const evidenceChoice = new Map();
 function panelOptions(bundle, entries) {
   const choices=new Map();
@@ -520,8 +743,13 @@ function groupEvidence(task,arm,group,entries) {
 function scoreTabs(task, available, selected) {
   if (!available.length) return '';
   const tabs = available.map(arm=>{
+    if (!Number.isFinite(judgeScore(task,arm))) {
+      const review=task.score_details?.[arm]?.revision;
+      const label=review==='review'||review==='legacy-review'?lang('待复核','Under review'):lang('待评','Pending');
+      return '<button type="button" data-arm="'+esc(arm)+'" aria-pressed="'+(arm===selected)+'"><span>'+esc(classify(arm))+'</span><span class="judge-points">6.2-Sol · '+label+'</span></button>';
+    }
     const delivery = task.score_details?.[arm]?.reason === 'empty' || task.judge_evidence?.[arm]?.gate;
-    const judge = delivery ? lang('交付检查','Delivery check') : '6.2-Sol';
+    const judge = delivery ? lang('交付检查','Delivery check') : task.score_details?.[arm] ? '6.2-Sol' : task.delivery_source === 'animal' ? lang('原评分','Original') : lang('6.2-Sol 原评分','6.2-Sol original');
     return '<button type="button" data-arm="'+esc(arm)+'" aria-pressed="'+(arm===selected)+'">'+
       '<span>'+esc(classify(arm))+'</span><span class="judge-points">'+judge+' <strong>'+
       judgeScore(task,arm).toFixed(2)+'</strong> / 100</span></button>';
@@ -535,7 +763,7 @@ function renderSheet(task) {
   if (!available.includes(model.selected)) model.selected=available[0];
   const arm=model.selected;
   const criteria=entries(task).filter(e=>!e.removed);
-  const ids=Object.keys(task.groups);
+  const ids=Object.keys(task.groups).filter(k=>k!=='PENALTY');
   const penalties=criteria.filter(e=>e.w<0);
   const regular=criteria.filter(e=>!(e.w<0));
   const groups=ids.map(id=>[id,local(task.groups[id].title),regular.filter(e=>e.rubric?.budget_group===id)]);
@@ -544,20 +772,11 @@ function renderSheet(task) {
   const penaltyJump=penalties.length
     ? '<button class="review-jump" type="button" data-penalties>'+lang('扣分项（'+penalties.length+'）↓','Penalties ('+penalties.length+') ↓')+'</button>'
     : '<span class="no-penalties">'+lang('本题无扣分项','No penalties for this task')+'</span>';
-  function ratingRow(e) {
-    const rule=e.rubric, copy=rule?.expert_copy, edit=model.state._rubrics?.[task.task]?.[e.id];
-    const title=edit?.desc || local(copy?.title || rule?.title) || e.desc, detail=local(copy?.guide || rule?.description), half=local(copy?.half);
-    const trigger=e.w<0 ? local(rule?.anchors?.['1']) : '';
-    return '<article class="review-row" data-criterion="'+esc(e.id)+'"><div class="criterion-copy"><div class="criterion-meta"><span class="criterion-id">'+esc(e.id)+'</span>'+weightSelect(task,e,enabled)+'</div><h4>'+esc(title)+'</h4>'+
-      (detail && detail!==title?'<p>'+esc(detail)+'</p>':'')+(trigger&&trigger!==title&&trigger!==detail&&!/两个可辨观察|两个可辨识|two discernible observations/i.test(trigger)?'<p>'+esc(trigger)+'</p>':'')+
-      (half?'<p class="half-guide"><b>0.5</b>　'+esc(half)+'</p>':'')+
-      (e.min?condition(lang('专家补充条件','Expert condition'),e.min):'')+(e.pass?condition(lang('专家补充说明','Expert note'),e.pass):'')+
-      '</div><div class="review-controls">'+(arm?nativeCard(task,e,arm,enabled):'')+'</div></article>';
-  }
+  function ratingRow(e) { return rubricEdits.row(task,e,arm,enabled); }
   const completed=criteria.filter(e=>currentRating(task.task,arm+':'+e.id)!=null).length;
   const sections=groups.filter(([, ,rows])=>rows.length).map(([id,name,rows])=>{
     const caption = id==='penalties' ? '<p class="penalty-guide">'+lang('按问题严重程度选择。0 未出现，0.5 部分出现，1 完全出现。','Rate defect severity. 0 absent, 0.5 partial, 1 full.')+'</p>' : '';
-    return '<section class="review-group" data-group="'+esc(id)+'"><h3 tabindex="-1">'+esc(name)+'</h3>'+caption+
+    return '<section class="review-group" data-group="'+esc(id)+'">'+rubricEdits.heading(task,id,name)+caption+
       (arm?'<div class="group-evidence">'+groupEvidence(task,arm,id,rows)+'</div>':'')+rows.map(ratingRow).join('')+'</section>';
   }).join('');
   const openFiles=[...sheet.querySelectorAll('details[data-file][open]')].map(el=>el.dataset.file);
@@ -565,10 +784,12 @@ function renderSheet(task) {
     '<section class="answer-switch">'+scoreTabs(task,available,arm)+'<div class="review-links"><a class="review-jump" href="#/t/'+encodeURIComponent(task.task)+'/rubrics">'+lang('查看逐项评分细则 ↓','View scoring criteria ↓')+'</a>'+penaltyJump+'</div></section>'+
     renderBrief(task)+overview(task,arm)+'<div class="criteria-head"><h2 id="criteria-heading">'+lang('逐项评分细则','Individual rubrics')+'</h2><p>'+
     lang('0 未达到，0.5 部分达到，1 完全达到。点击编号旁的数字可调整权重，各作答共用。','0 unmet, 0.5 partly met, 1 fully met. Select the number beside an ID to change its weight across submissions.')+'</p>'+
-    (enabled ? (arm?'<span id="rating-progress">'+lang('当前作答已评','Rated for this submission')+' '+completed+' / '+criteria.length+'</span>':'') : '<button class="btn" data-identify>'+lang('填写姓名开始标注','Enter your name to rate')+'</button>')+'</div>'+sections;
+    (enabled ? (arm?'<span id="rating-progress">'+lang('当前作答已评','Rated for this submission')+' '+completed+' / '+criteria.length+'</span>':'') : '<button class="btn" data-identify>'+lang('填写姓名开始标注','Enter your name to rate')+'</button>')+'</div>'+rubricEdits.toolbar(task,arm)+sections;
+  rubricEdits.update(task,arm,criteria);
   for (const i of openFiles) {const el=sheet.querySelector('details[data-file="'+i+'"]');if(el)el.open=true;}
   function record(el,section,key,value) {
     change(task.task,section,key,value,false);
+    rubricEdits.update(task,arm,criteria);
     if (!el.isConnected || section==='_weights') return;
     const field=el.closest('fieldset'), current=model.state[section]?.[task.task]?.[key];
     for (const radio of field.querySelectorAll('input')) radio.checked=current!=null && Number(radio.value)===current;
@@ -582,6 +803,7 @@ function renderSheet(task) {
   sheet.onclick=event=>{
     const b=event.target.closest('button');
     if(!b)return;
+    if(b.dataset.rubricKind)return rubricEdits.openEditor(task,b);
     if(b.hasAttribute('data-identify'))return askName();
     if(b.hasAttribute('data-penalties')){
       const heading=sheet.querySelector('[data-group="penalties"] h3');
@@ -645,11 +867,11 @@ function editEntry(task, entry) {
 }
 
 function downloadCSV() {
-  const rows = [['专家','题目','Rubric','中文条目','English criterion','折算权重','专家所选权重',...arms.flatMap(arm=>[classify(arm)+' 评分档位',classify(arm)+' 备注']),'已定稿','已删除']];
+  const rows = [['专家','题目','Rubric','中文条目','English criterion','折算权重','专家所选权重',...arms.flatMap(arm=>[classify(arm)+' 评分档位',classify(arm)+' 备注']),'已定稿','已删除','阶段名称','子项名称','评分说明','0 档标准','0.5 档标准','1 档标准','Stage','Criterion','Guide','0','0.5','1']];
   for (const task of model.tasks) for (const entry of entries(task)) {
     rows.push([model.expert,task.task,entry.id,entry.desc,entry.rubric?.title?.en || entry.rubric?.description?.en,entry.w,model.state._weights?.[task.task]?.[entry.id],
       ...arms.flatMap(arm=>[currentRating(task.task,arm+':'+entry.id),model.state._arm_notes?.[task.task]?.[arm+':'+entry.id]]),
-      model.state._final?.[task.task]?'是':'否',entry.removed?'是':'否']);
+      model.state._final?.[task.task]?'是':'否',entry.removed?'是':'否',...rubricEdits.csv(task,entry)]);
   }
   const csv = '\ufeff' + rows.map(row => row.map(value => {
     const text = String(value ?? '');
