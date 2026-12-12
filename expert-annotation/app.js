@@ -403,6 +403,7 @@ function modelScore(task, arm) {
   if (!values) return '';
   const info = task.score_details?.[arm];
   const card = content => '<div class="answer-score" data-score-for="'+esc(arm)+'">'+content+'</div>';
+  if (info?.revision==='image-review') return card('<span>'+lang('图像未通过评测服务检查，待人工复核。','The grading service could not accept the images. Awaiting manual review.')+'</span>');
   if (!Number.isFinite(judgeScore(task,arm))) return '';
   const score = Number.isFinite(values.terra)
     ? '<span>'+lang('Terra 补充裁判','Terra')+' <strong>'+values.terra.toFixed(2)+' / 100</strong></span>'
@@ -635,7 +636,7 @@ const rubricEdits = (() => {
     if (!arm || !task.sol_items?.[arm]) {
       const detail=task.score_details?.[arm];
       toggle.textContent=detail?.reason==='empty'?lang('交付检查 · 无逐项分','Delivery check · no item scores'):
-        ['review','legacy-review'].includes(detail?.revision)?lang('6.2 Sol 逐项待复核','6.2 Sol under review'):
+        ['review','legacy-review','image-review'].includes(detail?.revision)?lang('6.2 Sol 逐项待复核','6.2 Sol under review'):
         lang('6.2 Sol 逐项待评','6.2 Sol pending');
       toggle.disabled=true;
     }
@@ -758,7 +759,7 @@ function scoreTabs(task, available, selected) {
   const tabs = available.map(arm=>{
     if (!Number.isFinite(judgeScore(task,arm))) {
       const review=task.score_details?.[arm]?.revision;
-      const label=review==='review'||review==='legacy-review'?lang('待复核','Under review'):lang('待评','Pending');
+      const label=review==='review'||review==='legacy-review'||review==='image-review'?lang('待复核','Under review'):lang('待评','Pending');
       return '<button type="button" data-arm="'+esc(arm)+'" aria-pressed="'+(arm===selected)+'"><span>'+esc(classify(arm))+'</span><span class="judge-points">6.2-Sol · '+label+'</span></button>';
     }
     const delivery = task.score_details?.[arm]?.reason === 'empty' || task.judge_evidence?.[arm]?.gate;
