@@ -149,9 +149,10 @@
   }
   // Store v4.2 marks in the existing per-arm annotation fields. The server
   // handles blind slot projection for _arm_notes in both applications.
+  const namespace=task=>catalog.items.find(t=>t.task===task)?.groups?.V43S01?'zones43':'zones42';
   function markKey(section,task,id) {
     let h=2166136261;
-    for(const c of ['zones42',section,task,id].join('/'))h=Math.imul(h^c.charCodeAt(0),16777619);
+    for(const c of [namespace(task),section,task,id].join('/'))h=Math.imul(h^c.charCodeAt(0),16777619);
     return 'N-'+(h>>>0).toString(16).padStart(8,'0');
   }
   function toWire(body) {
@@ -159,7 +160,7 @@
     if(!['_anchors','_weights'].includes(section))return body;
     const rating=section==='_anchors',id=rating?key.slice(2):key,arm=rating?key.slice(0,2):'';
     return {...body,section:rating?'_arm_notes':'_notes',key:arm+markKey(section,task,id),
-      value:JSON.stringify({type:'zones42',id,section,value})};
+      value:JSON.stringify({type:namespace(task),id,section,value})};
   }
   function decodeMarks(state) {
     const fresh={_expert:state._expert,_notes:state._notes||{},_anchors:{},_weights:{},_rubrics:{},_arm_notes:{},_final:{}};
@@ -167,10 +168,10 @@
       const arm=channel==='_arm_notes',section=arm?'_anchors':'_weights';
       for(const [task,fields] of Object.entries(state[channel]||{})){
         for(const [key,text] of Object.entries(fields||{})){
-          if(typeof text!=='string'||!text.includes('"zones42"'))continue;
+          if(typeof text!=='string'||!text.includes(namespace(task)))continue;
           try{
             const obj=JSON.parse(text),prefix=arm?key.slice(0,2):'';
-            if(obj.type!=='zones42'||obj.section!==section||key!==prefix+markKey(section,task,obj.id))continue;
+            if(obj.type!==namespace(task)||obj.section!==section||key!==prefix+markKey(section,task,obj.id))continue;
             if(!(arm?[0,0.5,1,null]:[3,7,10,null]).includes(obj.value))continue;
             (fresh[section][task] ||= {})[prefix+obj.id]=obj.value;
           }catch{}

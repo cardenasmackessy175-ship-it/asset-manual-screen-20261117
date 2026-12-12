@@ -442,7 +442,7 @@ function judgeScore(task, arm) {
   const values = task.answer_scores?.[arm];
   const info = task.score_details?.[arm];
   const value = values?.sol ?? (task.delivery_source === 'animal' ? values?.score : undefined);
-  if (info && (info.revision !== 'v4.2' || Number(value?.toFixed(2)) >= 50)) return;
+  if (info && (!['v4.2','v4.3'].includes(info.revision) || Number(value?.toFixed(2)) >= 50)) return;
   return value;
 }
 
@@ -459,7 +459,7 @@ function modelScore(task, arm) {
     ? '<span>'+lang('Terra 补充裁判','Terra')+' <strong>'+values.terra.toFixed(2)+' / 100</strong></span>'
     : '';
   const notes = [];
-  if (info) notes.push(lang('v4.2 重评','v4.2 regrade'));
+  if (info) notes.push((task.groups.V43S01?'v4.3':'v4.2')+lang(' 重评',' regrade'));
   if (info?.reason === 'empty') notes.push(lang('提交目录中没有可评工程或展示文件。','No assessable project or presentation was delivered.'));
   if (info?.reason === 'deducted') notes.push(lang('已交付，扣分前得 '+info.before_penalty.toFixed(2)+' 分，扣分后按 0 分计。','Delivered. Earned '+info.before_penalty.toFixed(2)+' points before deductions. Final score floored at zero.'));
   if (info?.reason === 'unearned') notes.push(lang('已交付，可评得分项均未得分。','Delivered. No credit on assessable items.'));
@@ -480,15 +480,15 @@ function singleScore(task, arm) {
   if (info?.revision === 'legacy-review') {
     return card('<span>'+lang('原评分待复核 · 等待 v4.2 重评','Original under review · awaiting v4.2')+'</span>');
   }
-  if (info && info.revision !== 'v4.2') {
-    return card('<span>'+lang('v4.2 重评','v4.2 regrade')+' · <strong>'+
+  if (info && !['v4.2','v4.3'].includes(info.revision)) {
+    return card('<span>'+(task.groups.V43S01?'v4.3':'v4.2')+lang(' 重评',' regrade')+' · <strong>'+
       (info.revision === 'review' ? lang('待复核','Under review') : lang('等待有效评分','Pending'))+'</strong></span>');
   }
   const score = Object.entries(values).map(([judge, value]) => {
     let label = {sol:lang('Sol 主裁','Sol'),terra:lang('Terra 补充裁判','Terra'),score:lang('评分','Score')}[judge];
     if (info) {
       if (Number(value.toFixed(2)) >= 50) return lang('待复核','Under review');
-      label = (info.reason === 'empty' ? lang('交付检查','Delivery check') : 'Sol')+' · '+lang('v4.2 重评','v4.2 regrade');
+      label = (info.reason === 'empty' ? lang('交付检查','Delivery check') : 'Sol')+' · '+(task.groups.V43S01?'v4.3':'v4.2')+lang(' 重评',' regrade');
     }
     return '<span>'+esc(label)+' <strong>'+value.toFixed(2)+' / 100</strong></span>';
   }).join('');
@@ -602,7 +602,7 @@ const rubricEdits = (() => {
   let comparison = null;
   const localize = (value, language) => typeof value === 'string' ? value :
     value?.[language] ?? value?.zh ?? value?.en ?? '';
-  const ref = (task,kind,id,language) => ['zones42',task.task,kind,id,language].join('/');
+  const ref = (task,kind,id,language) => [task.groups.V43S01?'zones43':'zones42',task.task,kind,id,language].join('/');
   function keyFor(task,kind,id,language) {
     let hash = 2166136261;
     const identity = ref(task,kind,id,language);
@@ -683,7 +683,7 @@ const rubricEdits = (() => {
   function zones(task) {
     const titles=['','形体构建','机理与结构','细节与精修'];
     const groups=Object.entries(task.groups).filter(([id,g])=>g.tier);
-    return '<nav class="zone-guide" aria-label="资产分区"><div><strong>资产分区与验收范围</strong><small>v4.2</small></div>'+
+    return '<nav class="zone-guide" aria-label="资产分区"><div><strong>资产分区与验收范围</strong><small>'+(task.groups.V43S01?'v4.3':'v4.2')+'</small></div>'+
       [1,2,3].map(t=>'<section><b>'+titles[t]+' · '+groups.filter(([id,g])=>g.tier===t).reduce((sum,[id,g])=>sum+g.weight,0)+' 分</b>'+
         groups.filter(([id,g])=>g.tier===t).map(([id,g])=>'<button data-step="'+esc(id)+'" type="button"><strong>'+esc(id.slice(-2))+'　'+esc(g.area)+'</strong><span>'+esc(g.scope)+'</span></button>').join('')+'</section>').join('')+'</nav>';
   }
