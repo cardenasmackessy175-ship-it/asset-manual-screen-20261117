@@ -4,14 +4,14 @@
   const root = new URL('.', loader.src);
   const view = loader.dataset.view || '';
   const catalogId = loader.dataset.catalog;
-  const accessSlot = 'expert-pages.access.' + root.pathname;
+  const publicCatalog = loader.dataset.reader;
   const storagePrefix = 'expert-pages.v1.' + root.pathname + '.';
   const mime = {jpg:'image/jpeg', png:'image/png', webp:'image/webp', mp4:'video/mp4'};
   const routes = {'procurement-v2.6-qwen-detail':'', 'formal30-v26':'review30/'};
   const isAsset = loader.dataset.viewer === 'true';
   const initial = location.hash.slice(1);
   const params = new URLSearchParams(initial.startsWith('/') ? initial.split('?')[1] || '' : initial);
-  let code = params.get('key') || sessionStorage.getItem(accessSlot) || '';
+  let code = params.get('key') || '';
   let key, catalog, activeSync, wasOffline = false, syncNotice = '';
   const text = new TextEncoder();
   const digestFormat = /^[a-f0-9]{40}\.(?:json\.gz|jpg|webp|png|mp4)$/;
@@ -236,7 +236,7 @@
 
   async function unlock(value) {
     code=value.trim();
-    if (!/^[a-f\d]{32}$/i.test(code)) throw Error('请输入邀请链接里的访问码');
+    if (!/^[a-f\d]{32}$/i.test(code)) throw Error('邀请链接不完整');
     if (!crypto.subtle) throw Error('请使用支持 HTTPS 的最新版浏览器');
     const digest = await crypto.subtle.digest('SHA-256',text.encode('expert-annotation/v1:'+code));
     key = await crypto.subtle.importKey('raw',digest,'AES-GCM',false,['decrypt']);
@@ -252,7 +252,7 @@
     const compressed = await openFile(catalogId);
     const decoded = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
     catalog = await new Response(decoded).json();
-    sessionStorage.setItem(accessSlot,code);
+    // A new visit without an invitation always opens the public view.
     keepRoute();
     window.addEventListener('hashchange',keepRoute);
     // Preserve the invitation when a task is opened in a new tab or copied from its link.
@@ -261,6 +261,7 @@
       if (link?.origin===location.origin && link.pathname.startsWith(root.pathname) && link.hash.startsWith('#/') && !link.hash.includes('?key=')) link.hash=withKey(link.hash);
     });
     observeMedia();
+    window.ExpertPages={api,save,flush,viewer,routeHash,statusLabel,invite:withKey};
     const app = document.createElement('script');
     app.src = new URL(loader.dataset.app || 'app.js',location.href).href;
     document.body.append(app);
@@ -269,17 +270,60 @@
     setInterval(retry,30000);
     if (needsSync()) flush();
   }
-  function promptForAccess(error) {
-    const main = document.getElementById('main') || document.body;
-    main.innerHTML='<form class="access-form"><h1>打开专家标注台</h1><p>请使用完整的专家邀请链接，或输入访问码。</p><label>访问码 <input type="password" autocomplete="off" required></label> <button class="btn" type="submit">打开</button><p role="status"></p></form>';
-    const form = main.querySelector('form');
-    form.querySelector('[role=status]').textContent = error || '';
-    form.onsubmit = event => {
-      event.preventDefault();
-      unlock(form.querySelector('input').value).catch(e=>promptForAccess(e.name==='OperationError'?'访问码不匹配':e.message));
-    };
+
+  function failure(message) {
+    const main=document.getElementById('main') || document.body;
+    main.replaceChildren(document.createTextNode(message+' '));
+    const link=document.createElement('a');
+    link.href=new URL(view || './',root).href;
+    link.textContent='打开只读页面';
+    main.append(link);
   }
-  window.ExpertPages = {api,save,flush,viewer,routeHash,statusLabel};
-  if (code) unlock(code).catch(e=>promptForAccess(e.name==='OperationError'?'访问码不匹配':e.message));
-  else promptForAccess('');
+  async function readPublicCatalog() {
+    // The viewer never opens the private archive or starts the annotation queue.
+    const publicUrl=id=>{
+      if (!/^[0-9a-f]{40}\.(?:jpg|png|webp|mp4|json\.gz)$/.test(id)) throw Error('无效的展示文件');
+      return new URL('reader/'+id,root).href;
+    };
+    for (const id of ['who-btn','nav-stats']) document.getElementById(id).style.display='none';
+    document.getElementById('sync').textContent='只读';
+    const res=await fetch(publicUrl(publicCatalog),{credentials:'omit',referrerPolicy:'no-referrer'});
+    if (!res.ok) throw Error('无法加载题目');
+    const bytes=new Uint8Array(await res.arrayBuffer());
+    const stream=new Blob([bytes]).stream();
+    const data=await new Response(bytes[0]===31 && bytes[1]===139 ? stream.pipeThrough(new DecompressionStream('gzip')) : stream).json();
+    if (Object.keys(data).join()!=='items'|| !Array.isArray(data.items)) throw Error('只读数据无效');
+    const read=async path=>{
+      if(path==='api/tasks')return data;
+      throw Error('只读页面');
+    };
+    window.ExpertPages=Object.freeze({readOnly:true,api:read,viewer:publicUrl,statusLabel:()=>'只读',
+      routeHash:()=>routeHash()==='#/stats'?'#/':routeHash()});
+    // Keep the same lazy media layout. There is no write or synchronization API here.
+    function show(node) {
+      if (node.nodeType!==1)return;
+      if (node.matches('img[data-media],video[data-media]')) node.src=publicUrl(node.dataset.media);
+      for (const child of node.querySelectorAll('img[data-media],video[data-media]')) child.src=publicUrl(child.dataset.media);
+    }
+    new MutationObserver(records=>{
+      for(const r of records) {
+        if(r.type==='attributes')show(r.target);
+        else for(const node of r.addedNodes)show(node);
+      }
+    }).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-media']});
+    addEventListener('hashchange',()=>{
+      const fragment=location.hash.slice(1);
+      if (new URLSearchParams(fragment.startsWith('/')?fragment.split('?')[1]:fragment).get('key')) location.reload();
+    });
+    const app=document.createElement('script');
+    app.src=new URL(loader.dataset.app || 'app.js',location.href).href;
+    document.body.append(app);
+  }
+  if (code) {
+    unlock(code).catch(()=>failure('无法打开邀请链接，请检查链接是否完整。'));
+  } else if (isAsset) {
+    failure('此媒体链接不完整。');
+  } else {
+    readPublicCatalog().catch(()=>failure('题目加载失败，请重试。'));
+  }
 })();

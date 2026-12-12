@@ -18,8 +18,9 @@ let stopStatistics;
 let tasksRequest;
 let tasksFailed = false;
 const defaultMediaMode = '3d';
+const readOnly = !!ExpertPages.readOnly;
 const model = {
-  tasks: null, byId: {}, expert: localStorage.getItem(rosterKey) || '', source: '', kind: '', taskFilter: '',
+  tasks: null, byId: {}, expert: readOnly ? '' : localStorage.getItem(rosterKey) || '', source: '', kind: '', taskFilter: '',
   state: {}, previews: {}, mediaMode: defaultMediaMode, table: [], selected: 'A', allMedia: true, image: 0, category: '',
   search: '', filter: 'all', rubricLanguage: 'zh', pending: 0, loaded: false, route: '', queue: Promise.resolve()
 };
@@ -58,6 +59,7 @@ function status(text) {
 }
 
 function askName() {
+  if (readOnly) return;
   if (model.pending) return message('请等标注保存完成', true);
   $('who-name').value = model.expert;
   $('who-title').textContent = model.expert ? '换一个名字' : '先写上你的名字';
@@ -68,6 +70,7 @@ function askName() {
 }
 
 async function setExpert(expert) {
+  if (readOnly) return;
   model.expert = expert;
   model.state = {};
   model.loaded = !expert;
@@ -135,7 +138,8 @@ function sourceMatches(task, source) {
 }
 function taskUrl(task) {
   const blind = task.delivery_source === 'formal30' || (model.source === 'formal30' && task.in_review);
-  return (blind ? 'review30/' : '') + '#/t/' + encodeURIComponent(task.task);
+  const url=(blind ? 'review30/' : '') + '#/t/' + encodeURIComponent(task.task);
+  return blind && !readOnly ? ExpertPages.invite(url) : url;
 }
 function taskProgress(task) {
   const taskArms = scoredArms(task);
@@ -652,7 +656,7 @@ const rubricEdits = (() => {
     };
     return {...original,...note};
   }
-  const editButton=(kind,id,changed)=>'<button type="button" class="text-edit'+(changed?' edited':'')+'" '+
+  const editButton=(kind,id,changed)=>readOnly?'':'<button type="button" class="text-edit'+(changed?' edited':'')+'" '+
     'data-rubric-kind="'+kind+'" data-rubric-id="'+esc(id)+'" aria-label="'+
     esc(lang(kind==='stage'?'编辑阶段名':'编辑子项与评分标准',kind==='stage'?'Edit stage name':'Edit criterion and scoring criteria')+' '+id)+'">'+
     (changed?lang('已编辑','Edited'):lang('编辑','Edit'))+'</button>';
@@ -893,7 +897,7 @@ function renderSheet(task) {
     '<section class="answer-switch">'+scoreTabs(task,available,arm)+'<div class="review-links"><a class="review-jump" href="#/t/'+encodeURIComponent(task.task)+'/rubrics">'+lang('查看逐项评分细则 ↓','View scoring criteria ↓')+'</a>'+penaltyJump+'</div></section>'+
     renderBrief(task)+overview(task,arm)+'<div class="criteria-head"><h2 id="criteria-heading">'+lang('逐项评分细则','Individual rubrics')+'</h2><p>'+
     lang('0 未达到，0.5 部分达到，1 完全达到。各作答共用条目权重。','0 unmet, 0.5 partly met, 1 fully met. Select the number beside an ID to change its weight across submissions.')+'</p>'+
-    (enabled ? (arm?'<span id="rating-progress">'+lang('当前作答已评','Rated for this submission')+' '+completed+' / '+criteria.length+'</span>':'') : '<button class="btn" data-identify>'+lang('填写姓名开始标注','Enter your name to rate')+'</button>')+'</div>'+rubricEdits.zones(task)+rubricEdits.toolbar(task,arm)+sections;
+    (enabled ? (arm?'<span id="rating-progress">'+lang('当前作答已评','Rated for this submission')+' '+completed+' / '+criteria.length+'</span>':'') : readOnly?'':'<button class="btn" data-identify>'+lang('填写姓名开始标注','Enter your name to rate')+'</button>')+'</div>'+rubricEdits.zones(task)+rubricEdits.toolbar(task,arm)+sections;
   rubricEdits.update(task,arm,criteria);
   for (const i of openFiles) {const el=sheet.querySelector('details[data-file="'+i+'"]');if(el)el.open=true;}
   bindOverview(sheet);
@@ -1067,4 +1071,4 @@ addEventListener('beforeunload', event => {
 
 render();
 if (model.expert) setExpert(model.expert);
-else if (ExpertPages.routeHash() !== '#/stats' && !$('guide')?.open && !sessionStorage.getItem('expert-pages.browse')) askName();
+else if (!readOnly && ExpertPages.routeHash() !== '#/stats' && !$('guide')?.open && !sessionStorage.getItem('expert-pages.browse')) askName();
