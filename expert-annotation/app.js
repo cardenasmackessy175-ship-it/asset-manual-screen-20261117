@@ -646,7 +646,7 @@ const rubricEdits = (() => {
       (e.min?condition(lang('专家补充条件','Expert condition'),e.min):'')+(e.pass?condition(lang('专家补充说明','Expert note'),e.pass):'')+
       '</div><fieldset class="quick-mark level-list"><legend>'+esc(rule.title)+'</legend><div class="level-choices">'+choices+'</div>'+
       legacy+clear+'</fieldset>'+(extra?'<small>'+esc(extra)+'</small>':'')+
-      '<output class="sol-line" hidden></output></article>';
+      '<div class="sol-line" hidden></div></article>';
   }
   function zones(task) {
     const titles=['','形体构建','机理与结构','细节与精修'];
@@ -694,6 +694,23 @@ const rubricEdits = (() => {
     }
     const positive=Object.values(stages).reduce((sum,s)=>sum+s.points,0);
     return {stages,allocations,positive,penalty,marked,count:entries.length,capacity:Object.values(stages).reduce((v,s)=>v+s.weight,0),total:Math.max(0,positive-penalty)};
+  }
+  function comparisonLine(rated,decision) {
+    if(!decision)return '';
+    const level=decision.value;
+    const mine=levels.includes(rated)?String(rated):lang('未标','Unrated');
+    const points=Number.isFinite(decision.points)
+      ? ' ('+(decision.points>0?'+':'')+decision.points.toFixed(2)+lang(' 分',' pts')+')' : '';
+    const badge=levels.includes(level)?' data-level="'+level+'"':'';
+    const label=levels.includes(level)?String(level):lang('无法判断','Unassessable');
+    const reason=localize(decision.reason,model.rubricLanguage);
+    const basis=decision.basis==='review'?lang('复核理由','Review rationale'):
+      decision.basis==='original'?lang('原扣分项判定依据','Original penalty assessment'):lang('评分理由','Scoring rationale');
+    const source=decision.basis==='original'?lang('原判','Original'):decision.basis==='review'?lang('复核','Reviewed'):'6.2 Sol';
+    return '<div class="sol-result"><span>'+lang('我 ','Mine ')+mine+'</span>'+
+      '<strong class="sol-score"'+badge+'>'+source+' '+label+points+'</strong>'+
+      '<span class="sol-mismatch">'+lang('与我的评分不同','Different from mine')+'</span></div>'+
+      (reason?'<div class="sol-reason"><b>'+basis+'</b><span>'+esc(reason)+'</span></div>':'');
   }
   function update(task,arm,criteria) {
     const sheet=$('sheet'),bar=sheet?.querySelector('.review-totals');
@@ -753,9 +770,7 @@ const rubricEdits = (() => {
       const assistant=task.sol_items?.[arm]?.[id];
       const result=assistant?.value;
       target.classList.toggle('different',levels.includes(rated) && Number.isFinite(result) && rated!==result);
-      target.textContent=lang('我 ','Mine ')+(levels.includes(rated)?String(rated):lang('未标','Unrated'))+'　·　6.2 Sol '+
-        (Number.isFinite(result)?String(result):assistant?lang('无法判断','Unassessable'):lang('待评','Pending'))+
-        (Number.isFinite(assistant?.points)?'  ('+(assistant.points>0?'+':'')+assistant.points.toFixed(2)+lang(' 分',' pts')+')':'');
+      target.innerHTML=comparisonLine(rated,assistant);
     }
     toggle.onclick=()=>{
       comparison=open?null:task.task+'/'+arm;
