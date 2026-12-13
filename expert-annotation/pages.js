@@ -13,6 +13,79 @@
   const params = new URLSearchParams(initial.startsWith('/') ? initial.split('?')[1] || '' : initial);
   let code = params.get('key') || '';
   let key, catalog, activeSync, wasOffline = false, syncNotice = '';
+
+  const authOrigin='https://39.105.53.117';
+  const accessSlot=storagePrefix+'session-v1';
+  const readSession=()=>{
+    try { return JSON.parse(localStorage.getItem(accessSlot)||'null'); } catch {return null}
+  };
+  const session=readSession();
+  function signIn() {
+    for (const e of document.body.children) e.inert=true;
+    document.body.insertAdjacentHTML('beforeend',"\n<section id=\"expert-access\" lang=\"zh-CN\">\n<style>\n#expert-access{position:fixed;z-index:99999;inset:0;display:grid;place-items:center;background:#f2f6f7;color:#183641;font:16px/1.5 system-ui,-apple-system,\"PingFang SC\",sans-serif;padding:20px;overflow:auto}\n#expert-access *{box-sizing:border-box}\n#expert-access form{width:min(100%,388px);margin:0;padding:36px 32px 26px;background:white;border:1px solid #dce6e8;border-radius:16px;box-shadow:0 12px 40px #173c490d}\n#expert-access svg{display:block;margin:0 auto 16px;color:#087669}\n#expert-access h1{color:inherit;text-align:center;font-weight:650;font-size:23px;line-height:1.5;margin:0 0 26px}\n#expert-access input,#expert-access button{display:block;width:100%;border-radius:8px;font:inherit;min-height:46px;padding:10px 14px}\n#expert-access input{background:#fff;border:1px solid #bdced1;color:#183641}\n#expert-access input:focus{outline:3px solid #0f81701a;border-color:#087669}\n#expert-access button{margin-top:14px;color:white;background:#087669;font-weight:600;cursor:pointer;border:0}\n#expert-access button:hover{background:#075f56}\n#expert-access button:disabled{opacity:.65;cursor:wait}\n#expert-access output{display:block;text-align:center;color:#aa3832;min-height:20px;margin-top:10px;font-size:14px}\n</style>\n<form id=\"expert-login\" method=\"post\" action=\"about:blank\">\n<svg width=\"38\" height=\"38\" viewBox=\"0 0 36 36\" fill=\"none\" stroke=\"currentColor\" stroke-linejoin=\"round\" stroke-width=\"2.4\" aria-hidden=\"true\"><path d=\"M18 2 32 10V26L18 34 4 26V10Z M4 10 18 18 32 10M18 18V34M11 6 25 14\" /></svg>\n<h1>资产专家标注台</h1>\n<input id=\"expert-password\" name=\"password\" type=\"password\" required autocomplete=\"current-password\" autofocus maxlength=\"128\" aria-label=\"登录密码\" placeholder=\"请输入登录密码\">\n<button type=\"submit\">登录</button><output role=\"alert\"></output>\n</form>\n</section>\n");
+    document.getElementById('expert-password').focus();
+      const login=document.getElementById('expert-login');
+  login.onsubmit=async e=>{
+    e.preventDefault();
+    const input=login.querySelector('input'),button=login.querySelector('button'),out=login.querySelector('output');
+    button.disabled=true;out.textContent='';
+    try{
+      const r=await fetch('https://39.105.53.117/expert-access/login',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({password:input.value}),referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(12000)});
+      if(!r.ok){
+        out.textContent=r.status===429?'尝试次数过多，请稍后重试':r.status===401?'密码错误':'登录失败，请重试';
+        input.select();return;
+      }
+      const result=await r.json();
+      input.value='';
+      if(!result.token||!result.expires)throw Error();
+      localStorage.setItem(accessSlot,JSON.stringify(result));
+      location.reload();
+    }catch{out.textContent='登录失败，请重试'}
+    finally{button.disabled=false}
+  };
+
+  }
+  function expired(){
+    if(readSession()?.token===session?.token)localStorage.removeItem(accessSlot);
+    location.reload();
+  }
+  async function protectedFetch(url,options={}) {
+    if(new URL(url).origin!==authOrigin)throw Error('请求地址无效');
+    const headers=new Headers(options.headers);
+    headers.set('Authorization','Bearer '+session.token);
+    const response=await fetch(url,{...options,headers,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store'});
+    if(response.status===401)expired();
+    return response;
+  }
+  function loadMedia(name) {
+    return protectedFetch(authOrigin+'/expert-access/media',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(code?{group:'vault',name:name.split('.')[0]+'.bin',invite:code}:{group:'reader',name})});
+  }
+  function startSession(){
+    if(!session?.token || !(session.expires>Date.now())){
+      if(session) localStorage.removeItem(accessSlot);
+      signIn();
+      return false;
+    }
+    setTimeout(expired,Math.min(43200000,session.expires-Date.now()));
+    const top=document.getElementById('top');
+    if(top){
+      const exit=document.createElement('button');
+      exit.type='button';exit.className='btn quiet small';exit.textContent='退出登录';
+      exit.onclick=async()=>{
+        exit.disabled=true;
+        try{
+          await protectedFetch(authOrigin+'/expert-access/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(4500)});
+        }finally{sessionStorage.removeItem('expert-pages.expert.'+root.pathname);expired()}
+      };
+      top.append(exit);
+    }
+    addEventListener('pageshow',event=>{if(event.persisted && (session.expires<=Date.now()||readSession()?.token!==session.token))location.reload()});
+    return true;
+  }
+  addEventListener('storage',e=>{if(e.key===accessSlot||e.key===null)location.reload()});
+  if(!startSession())return;
   const text = new TextEncoder();
   const digestFormat = /^[a-f0-9]{40}\.(?:json\.gz|jpg|webp|png|mp4)$/;
   const routeHash = () => location.hash.startsWith('#/') ? location.hash.split('?')[0] : '#/';
@@ -27,10 +100,10 @@
   }
   async function openFile(id) {
     if (!digestFormat.test(id)) throw Error('无效的展示文件');
-    const url = new URL('vault/' + id.split('.')[0] + '.bin', root);
-    const response = await fetch(url, {referrerPolicy:'no-referrer'});
+    const response = await loadMedia(id);
     if (!response.ok) throw Error('展示文件暂时无法加载');
     const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!code) return bytes;
     return crypto.subtle.decrypt({name:'AES-GCM', iv:bytes.subarray(0,12), additionalData:text.encode(id)}, key, bytes.subarray(12));
   }
   async function asBlob(id) {
@@ -112,7 +185,7 @@
     try {
       const options = {signal:timer.signal,cache:'no-store',referrerPolicy:'no-referrer',credentials:'omit'};
       if (body !== undefined) Object.assign(options, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-      const response = await fetch(url,options);
+      const response = await protectedFetch(url,options);
       if (!response.ok) {
         const error = Error((await response.json().catch(()=>({}))).error || '服务器暂时无法响应');
         error.status = response.status;
@@ -241,15 +314,7 @@
     if (!crypto.subtle) throw Error('请使用支持 HTTPS 的最新版浏览器');
     const digest = await crypto.subtle.digest('SHA-256',text.encode('expert-annotation/v1:'+code));
     key = await crypto.subtle.importKey('raw',digest,'AES-GCM',false,['decrypt']);
-    if (isAsset) {
-      const id=params.get('file') || '';
-      if (!Object.hasOwn(mime,id.split('.').pop())) throw Error('媒体链接无效');
-      const blob=await asBlob(id);
-      const player=document.createElement(id.endsWith('.mp4')?'video':'img');
-      player.alt='完整展示图'; player.controls=true; player.playsInline=true;
-      player.src=blob; document.body.replaceChildren(player);
-      return;
-    }
+    if (isAsset) return showAsset();
     const compressed = await openFile(catalogId);
     const decoded = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
     catalog = await new Response(decoded).json();
@@ -280,16 +345,23 @@
     link.textContent='打开只读页面';
     main.append(link);
   }
-  async function readPublicCatalog() {
-    // The viewer never opens the private archive or starts the annotation queue.
-    const publicUrl=id=>{
-      if (!/^[0-9a-f]{40}\.(?:jpg|png|webp|mp4|json\.gz)$/.test(id)) throw Error('无效的展示文件');
-      return new URL('reader/'+id,root).href;
-    };
+  async function showAsset(){
+    if (isAsset) {
+      const id=params.get('file') || '';
+      if (!Object.hasOwn(mime,id.split('.').pop())) throw Error('媒体链接无效');
+      const blob=await asBlob(id);
+      const player=document.createElement(id.endsWith('.mp4')?'video':'img');
+      player.alt='完整展示图'; player.controls=true; player.playsInline=true;
+      player.src=blob; document.body.replaceChildren(player);
+      return;
+    }
+  }
+  async function readPublicCatalog(){
+    if (isAsset) return showAsset();
     for (const id of ['who-btn','nav-stats']) document.getElementById(id).style.display='none';
     document.getElementById('sync').textContent='只读';
-    const res=await fetch(publicUrl(publicCatalog),{credentials:'omit',referrerPolicy:'no-referrer'});
-    if (!res.ok) throw Error('无法加载题目');
+    const res=await loadMedia(publicCatalog);
+    if(!res.ok)throw Error('无法加载题目');
     const bytes=new Uint8Array(await res.arrayBuffer());
     const stream=new Blob([bytes]).stream();
     const data=await new Response(bytes[0]===31 && bytes[1]===139 ? stream.pipeThrough(new DecompressionStream('gzip')) : stream).json();
@@ -298,20 +370,9 @@
       if(path==='api/tasks')return data;
       throw Error('只读页面');
     };
-    window.ExpertPages=Object.freeze({readOnly:true,api:read,viewer:publicUrl,statusLabel:()=>'只读',
+    window.ExpertPages=Object.freeze({readOnly:true,api:read,viewer,statusLabel:()=>'只读',
       routeHash:()=>routeHash()==='#/stats'?'#/':routeHash()});
-    // Keep the same lazy media layout. There is no write or synchronization API here.
-    function show(node) {
-      if (node.nodeType!==1)return;
-      if (node.matches('img[data-media],video[data-media]')) node.src=publicUrl(node.dataset.media);
-      for (const child of node.querySelectorAll('img[data-media],video[data-media]')) child.src=publicUrl(child.dataset.media);
-    }
-    new MutationObserver(records=>{
-      for(const r of records) {
-        if(r.type==='attributes')show(r.target);
-        else for(const node of r.addedNodes)show(node);
-      }
-    }).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-media']});
+    observeMedia();
     addEventListener('hashchange',()=>{
       const fragment=location.hash.slice(1);
       if (new URLSearchParams(fragment.startsWith('/')?fragment.split('?')[1]:fragment).get('key')) location.reload();
@@ -322,8 +383,6 @@
   }
   if (code) {
     unlock(code).catch(()=>failure('无法打开邀请链接，请检查链接是否完整。'));
-  } else if (isAsset) {
-    failure('此媒体链接不完整。');
   } else {
     readPublicCatalog().catch(()=>failure('题目加载失败，请重试。'));
   }
